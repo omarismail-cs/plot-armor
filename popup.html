@@ -24,8 +24,15 @@
         --primary: #ff9e3d;
         --accent: #ff5e7e;
         --radius: 8px;
+        --radius-sm: 6px;
         --font-sans: "Satoshi", system-ui, -apple-system, sans-serif;
         --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+        --ease: cubic-bezier(0.2, 0.8, 0.3, 1);
+        --dur-fast: 120ms;
+        --dur: 180ms;
+        --hairline: color-mix(in srgb, var(--border) 100%, var(--muted-foreground) 20%);
+        --ring: 0 0 0 2px color-mix(in srgb, var(--primary) 35%, transparent);
+        --elevation: 0 16px 36px -14px rgba(0, 0, 0, 0.88), 0 2px 8px -4px rgba(0, 0, 0, 0.7);
       }
 
       * {
@@ -59,10 +66,10 @@
         z-index: 50;
         background: repeating-linear-gradient(
           to bottom,
-          rgba(0, 0, 0, 0) 0px,
-          rgba(0, 0, 0, 0) 2px,
-          rgba(0, 0, 0, 0.18) 3px,
-          rgba(0, 0, 0, 0.18) 3px
+          rgba(0, 0, 0, 0.15) 0px,
+          rgba(0, 0, 0, 0.15) 1px,
+          rgba(0, 0, 0, 0) 1px,
+          rgba(0, 0, 0, 0) 3px
         );
         mix-blend-mode: multiply;
       }
@@ -119,6 +126,7 @@
         border-radius: 999px;
         overflow: hidden;
         opacity: 0.8;
+        box-shadow: 0 1px 14px -2px color-mix(in srgb, var(--primary) 50%, transparent);
       }
 
       .accent-stripe span {
@@ -188,6 +196,10 @@
         font-weight: 500;
         color: var(--foreground);
         outline: none;
+        transition:
+          background var(--dur) var(--ease),
+          border-color var(--dur) var(--ease),
+          box-shadow var(--dur) var(--ease);
       }
 
       #showInput::placeholder {
@@ -195,9 +207,14 @@
         opacity: 0.85;
       }
 
+      #showInput:hover:not(:focus) {
+        border-color: var(--hairline);
+      }
+
       #showInput:focus {
-        border-color: var(--primary);
-        box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 40%, transparent);
+        border-color: color-mix(in srgb, var(--primary) 65%, transparent);
+        background: color-mix(in srgb, var(--secondary) 85%, transparent);
+        box-shadow: var(--ring);
       }
 
       .btn-add {
@@ -212,10 +229,14 @@
         font-size: 13px;
         font-weight: 500;
         cursor: pointer;
+        outline: none;
+        box-shadow: inset 0 1px 0 color-mix(in srgb, var(--foreground) 6%, transparent);
         transition:
-          background 0.15s ease,
-          border-color 0.15s ease,
-          color 0.15s ease;
+          background var(--dur) var(--ease),
+          border-color var(--dur) var(--ease),
+          color var(--dur) var(--ease),
+          box-shadow var(--dur) var(--ease),
+          transform var(--dur-fast) var(--ease);
       }
 
       .btn-add:hover:not(:disabled) {
@@ -224,11 +245,21 @@
         color: var(--primary);
       }
 
+      .btn-add:active:not(:disabled) {
+        transform: translateY(1px);
+      }
+
+      .btn-add:focus-visible:not(:disabled) {
+        border-color: color-mix(in srgb, var(--primary) 65%, transparent);
+        box-shadow: var(--ring);
+      }
+
       .btn-add:disabled {
         opacity: 1;
         color: var(--muted-foreground);
         border-color: color-mix(in srgb, var(--border) 80%, transparent);
         background: color-mix(in srgb, var(--secondary) 40%, transparent);
+        box-shadow: none;
         cursor: not-allowed;
       }
 
@@ -244,14 +275,27 @@
         left: 0;
         right: 0;
         margin: 0;
-        padding: 0;
+        padding: 4px;
         list-style: none;
         max-height: 220px;
         overflow-y: auto;
         border-radius: var(--radius);
-        border: 1px solid var(--border);
-        background: var(--background);
+        border: 1px solid var(--hairline);
+        background: color-mix(in srgb, var(--background) 92%, var(--secondary));
+        box-shadow: var(--elevation);
         z-index: 20;
+        animation: pa-pop-in 150ms var(--ease);
+      }
+
+      @keyframes pa-pop-in {
+        from {
+          opacity: 0;
+          transform: translateY(-4px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
       }
 
       .suggestions.hidden {
@@ -262,13 +306,10 @@
         display: flex;
         align-items: center;
         gap: 12px;
-        padding: 10px 12px;
+        padding: 8px 10px;
+        border-radius: var(--radius-sm);
         cursor: pointer;
-        border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-      }
-
-      .suggestion-item:last-child {
-        border-bottom: 0;
+        transition: background var(--dur-fast) var(--ease);
       }
 
       .suggestion-item:hover {
@@ -333,6 +374,7 @@
         border-top: 1px solid var(--border);
         border-bottom: 1px solid var(--border);
         padding: 10px 20px;
+        background: color-mix(in srgb, var(--secondary) 30%, transparent);
       }
 
       #metricsText {
@@ -359,14 +401,23 @@
         text-transform: lowercase;
         color: var(--muted-foreground);
         cursor: pointer;
+        outline: none;
         text-decoration: underline;
         text-decoration-color: color-mix(in srgb, var(--muted-foreground) 40%, transparent);
         text-underline-offset: 4px;
+        transition:
+          color var(--dur) var(--ease),
+          text-decoration-color var(--dur) var(--ease);
       }
 
       .link-cmd:hover {
         color: var(--accent);
         text-decoration-color: var(--accent);
+      }
+
+      .link-cmd:focus-visible {
+        color: var(--primary);
+        text-decoration-color: var(--primary);
       }
 
       #enableAllBtn:hover:not(:disabled) {
@@ -390,7 +441,7 @@
       .scroll-area,
       .suggestions {
         scrollbar-width: thin;
-        scrollbar-color: rgba(154, 135, 117, 0.55) transparent;
+        scrollbar-color: color-mix(in srgb, var(--muted-foreground) 50%, transparent) transparent;
       }
 
       .scroll-area::-webkit-scrollbar,
@@ -409,18 +460,21 @@
         border-radius: 999px;
         border: 2px solid transparent;
         background-clip: padding-box;
-        background-color: rgba(154, 135, 117, 0.4);
+        background-color: color-mix(in srgb, var(--muted-foreground) 38%, transparent);
+        transition: background-color var(--dur) var(--ease);
       }
 
       .scroll-area::-webkit-scrollbar-thumb:hover,
       .suggestions::-webkit-scrollbar-thumb:hover {
-        background-color: rgba(154, 135, 117, 0.6);
+        background-color: color-mix(in srgb, var(--muted-foreground) 60%, transparent);
       }
 
       #emptyState {
-        margin: 0;
-        padding: 24px 8px;
+        margin: 10px 4px;
+        padding: 26px 16px;
         text-align: center;
+        border: 1px dashed color-mix(in srgb, var(--border) 100%, var(--muted-foreground) 14%);
+        border-radius: var(--radius);
         font-family: var(--font-sans);
         font-size: 13px;
         font-weight: 500;
@@ -437,7 +491,7 @@
         list-style: none;
         display: flex;
         flex-direction: column;
-        gap: 2px;
+        gap: 4px;
       }
 
       .media-row {
@@ -451,17 +505,24 @@
         border: 1px solid transparent;
         background-color: transparent;
         transition:
-          background 0.15s ease,
-          border-color 0.15s ease;
+          background var(--dur) var(--ease),
+          border-color var(--dur) var(--ease),
+          box-shadow var(--dur) var(--ease),
+          transform var(--dur) var(--ease);
       }
 
-      .media-row:hover {
-        border-color: var(--border);
-        background-color: color-mix(in srgb, var(--secondary) 50%, transparent);
+      .media-row:hover,
+      .media-row:focus-within {
+        border-color: var(--hairline);
+        background-color: color-mix(in srgb, var(--secondary) 70%, transparent);
+        transform: translateY(-2px);
+        box-shadow:
+          inset 0 1px 0 color-mix(in srgb, var(--foreground) 6%, transparent),
+          0 10px 20px -12px rgba(0, 0, 0, 0.9);
       }
 
       .media-row.show-paused .poster {
-        opacity: 0.3;
+        opacity: 0.32;
         filter: grayscale(1);
       }
 
@@ -470,15 +531,19 @@
       }
 
       .media-row:not(.show-paused) .poster-wrap {
-        box-shadow: 0 0 8px rgba(255, 158, 61, 0.25);
+        box-shadow:
+          0 0 0 1px color-mix(in srgb, var(--primary) 30%, transparent),
+          0 2px 12px -4px color-mix(in srgb, var(--primary) 55%, transparent);
+      }
+
+      .media-row:not(.show-paused):hover .poster-wrap {
+        box-shadow:
+          0 0 0 1px color-mix(in srgb, var(--primary) 45%, transparent),
+          0 3px 16px -4px color-mix(in srgb, var(--primary) 70%, transparent);
       }
 
       .media-row.show-paused .poster-wrap {
         box-shadow: none;
-      }
-
-      .media-row:focus-within .delete-btn {
-        opacity: 1;
       }
 
       .media-row.is-loading {
@@ -496,9 +561,10 @@
         flex-shrink: 0;
         width: 32px;
         height: 48px;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         overflow: hidden;
         border: 1px solid var(--border);
+        transition: box-shadow var(--dur) var(--ease);
       }
 
       .poster {
@@ -508,6 +574,15 @@
         object-fit: cover;
         background: var(--secondary);
         flex-shrink: 0;
+        transition:
+          opacity var(--dur) var(--ease),
+          filter var(--dur) var(--ease),
+          transform 260ms var(--ease);
+      }
+
+      /* Slow push-in on the poster, cropped by the wrapper. */
+      .media-row:hover .poster {
+        transform: scale(1.09);
       }
 
       .poster.poster--empty {
@@ -532,7 +607,9 @@
         font-size: 13px;
         font-weight: 600;
         line-height: 1.25;
+        letter-spacing: -0.01em;
         color: var(--foreground);
+        transition: color var(--dur) var(--ease);
       }
 
       .ref-code {
@@ -557,6 +634,10 @@
         line-height: 1.35;
       }
 
+      .media-row.is-error .show-sync-status {
+        color: var(--accent);
+      }
+
       .poster-loading-overlay {
         position: absolute;
         inset: 0;
@@ -564,13 +645,13 @@
         align-items: center;
         justify-content: center;
         background: color-mix(in srgb, var(--background) 72%, transparent);
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
       }
 
       .poster-loading-spinner {
         width: 18px;
         height: 18px;
-        border: 2px solid rgba(250, 250, 250, 0.2);
+        border: 2px solid color-mix(in srgb, var(--foreground) 16%, transparent);
         border-top-color: var(--primary);
         border-radius: 50%;
         animation: pa-spin 0.65s linear infinite;
@@ -585,7 +666,7 @@
       .actions {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 6px;
         flex-shrink: 0;
         margin-left: auto;
       }
@@ -604,8 +685,9 @@
 
       .toggle-btn {
         position: relative;
-        width: 32px;
-        height: 32px;
+        width: 34px;
+        height: 34px;
+        border-radius: var(--radius-sm);
       }
 
       .pa-clapper-input {
@@ -617,29 +699,47 @@
 
       .pa-clapper-ui {
         display: flex;
-        width: 28px;
-        height: 28px;
+        width: 30px;
+        height: 30px;
         color: var(--muted-foreground);
-        transition: color 0.18s ease;
+        transition: color var(--dur) var(--ease);
       }
 
       .pa-clapper-ui svg {
         display: block;
-        width: 28px;
-        height: 28px;
+        width: 30px;
+        height: 30px;
         overflow: visible;
       }
 
-      .clapper-arm,
+      .pa-clapper-body,
       .pa-clapper-arm {
         transform-box: view-box;
-        transform-origin: 4px 12.5px;
-        transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
+      }
+
+      .pa-clapper-body {
+        transform-origin: 15px 24px;
+      }
+
+      .pa-clapper-arm {
+        transform-origin: 4px 11px;
       }
 
       .pa-clapper-body-fill {
-        fill-opacity: 0.08;
-        transition: fill-opacity 0.18s ease;
+        fill-opacity: 0.07;
+        transition: fill-opacity var(--dur) var(--ease);
+      }
+
+      /* Paused: the arm accelerates into the clap instead of easing out. */
+      .pa-clapper-input:not(:checked) + .pa-clapper-ui .pa-clapper-arm {
+        transform: rotate(0deg);
+        transition: transform 170ms cubic-bezier(0.45, 0, 0.85, 0.4);
+      }
+
+      /* Active: the arm lifts with a light spring. */
+      .pa-clapper-input:checked + .pa-clapper-ui .pa-clapper-arm {
+        transform: rotate(-28deg);
+        transition: transform 320ms cubic-bezier(0.22, 1.32, 0.4, 1);
       }
 
       .pa-clapper-input:checked + .pa-clapper-ui {
@@ -647,23 +747,38 @@
       }
 
       .pa-clapper-input:checked + .pa-clapper-ui .pa-clapper-body-fill {
-        fill-opacity: 0.2;
+        fill-opacity: 0.16;
       }
 
-      .pa-clapper-input:not(:checked) + .pa-clapper-ui .clapper-arm,
-      .pa-clapper-input:not(:checked) + .pa-clapper-ui .pa-clapper-arm {
-        transform: rotate(0deg);
+      .toggle-btn:hover .pa-clapper-input:not(:checked):not(:disabled) + .pa-clapper-ui {
+        color: var(--foreground);
       }
 
-      .pa-clapper-input:checked + .pa-clapper-ui .clapper-arm,
-      .pa-clapper-input:checked + .pa-clapper-ui .pa-clapper-arm {
-        transform: rotate(-30deg);
+      .toggle-btn:hover .pa-clapper-input:not(:checked):not(:disabled) + .pa-clapper-ui .pa-clapper-arm {
+        transform: rotate(-11deg);
+        transition: transform 200ms cubic-bezier(0.22, 1.2, 0.4, 1);
+      }
+
+      /* Board settles for one beat after the arm snaps shut. */
+      .pa-clapper-ui.is-clapping .pa-clapper-body {
+        animation: pa-clap-settle 220ms ease-out;
+      }
+
+      @keyframes pa-clap-settle {
+        0% {
+          transform: translateY(0) scaleY(1);
+        }
+        40% {
+          transform: translateY(0.6px) scaleY(0.965);
+        }
+        100% {
+          transform: translateY(0) scaleY(1);
+        }
       }
 
       .toggle-btn:has(.pa-clapper-input:focus-visible) {
-        outline: 2px solid var(--primary);
-        outline-offset: 2px;
-        border-radius: 4px;
+        outline: 2px solid color-mix(in srgb, var(--primary) 70%, transparent);
+        outline-offset: 1px;
       }
 
       .toggle-btn:has(.pa-clapper-input:disabled) {
@@ -671,22 +786,71 @@
         cursor: not-allowed;
       }
 
-      .delete-btn {
-        width: 22px;
-        height: 22px;
-        border-radius: 4px;
-        color: var(--muted-foreground);
-        opacity: 0;
-        transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
+      @media (prefers-reduced-motion: reduce) {
+        .pa-clapper-ui,
+        .pa-clapper-input:not(:checked) + .pa-clapper-ui .pa-clapper-arm,
+        .pa-clapper-input:checked + .pa-clapper-ui .pa-clapper-arm,
+        .toggle-btn:hover .pa-clapper-input:not(:checked):not(:disabled) + .pa-clapper-ui .pa-clapper-arm {
+          transition-duration: 1ms;
+        }
+
+        .pa-clapper-ui.is-clapping .pa-clapper-body {
+          animation: none;
+        }
+
+        .toggle-btn:hover .pa-clapper-input:not(:checked):not(:disabled) + .pa-clapper-ui .pa-clapper-arm {
+          transform: rotate(0deg);
+        }
+
+        .suggestions {
+          animation: none;
+        }
+
+        .delete-btn,
+        .media-row:hover .delete-btn,
+        .media-row:focus-within .delete-btn,
+        .delete-btn:active,
+        .btn-add:active:not(:disabled),
+        .media-row:hover,
+        .media-row:focus-within,
+        .media-row:hover .poster {
+          transform: none;
+        }
       }
 
-      .media-row:hover .delete-btn {
+      .delete-btn {
+        width: 24px;
+        height: 24px;
+        border-radius: var(--radius-sm);
+        color: var(--muted-foreground);
+        opacity: 0;
+        outline: none;
+        transform: scale(0.86);
+        transition:
+          opacity var(--dur) var(--ease),
+          transform var(--dur) var(--ease),
+          background var(--dur) var(--ease),
+          color var(--dur) var(--ease);
+      }
+
+      .media-row:hover .delete-btn,
+      .media-row:focus-within .delete-btn {
         opacity: 1;
+        transform: scale(1);
       }
 
       .delete-btn:hover {
-        background: var(--secondary);
-        color: var(--foreground);
+        background: color-mix(in srgb, var(--accent) 14%, transparent);
+        color: var(--accent);
+      }
+
+      .delete-btn:active {
+        transform: scale(0.9);
+      }
+
+      .delete-btn:focus-visible {
+        outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+        outline-offset: 1px;
       }
 
       .delete-btn:disabled {

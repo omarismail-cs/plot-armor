@@ -123,47 +123,98 @@ function loadThumbnails() {
 
 let clapperPatternSeq = 0;
 
+/**
+ * The arm has square bottom corners and the body square top corners, so at rest
+ * the two outlines meet as one straight seam instead of crossing arcs. Rounding
+ * only happens on the outer edges, which keeps the closed board reading as a
+ * single rounded slate. Hinge sits at 4,11 — the shared origin for the pattern,
+ * the arm rotation, and the pivot dot.
+ */
+const CLAPPER_ARM_PATH = "M4 11V7.8A1.8 1.8 0 0 1 5.8 6h18.4A1.8 1.8 0 0 1 26 7.8V11z";
+const CLAPPER_BODY_PATH = "M4 11h22v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z";
+
 function clapperboardToggleUi() {
   const uid = ++clapperPatternSeq;
   const stripeId = `pa-stripes-${uid}`;
-  const armId = `clapper-arm-${uid}`;
+  const armClipId = `pa-arm-clip-${uid}`;
   const wrap = document.createElement("span");
   wrap.className = "pa-clapper-ui";
   wrap.innerHTML = `
-    <svg width="28" height="28" viewBox="2 3 18 21" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">
+    <svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true" focusable="false">
       <defs>
         <pattern
           id="${stripeId}"
           patternUnits="userSpaceOnUse"
-          width="6"
-          height="6"
-          patternTransform="rotate(-45 4 12.5)"
+          width="3.2"
+          height="3.2"
+          patternTransform="rotate(-45 4 11)"
         >
-          <rect width="3" height="6" fill="currentColor" />
+          <rect width="1.6" height="3.2" fill="currentColor" />
         </pattern>
+        <clipPath id="${armClipId}">
+          <path d="${CLAPPER_ARM_PATH}" />
+        </clipPath>
       </defs>
       <g class="pa-clapper-body">
+        <path class="pa-clapper-body-fill" d="${CLAPPER_BODY_PATH}" fill="currentColor" stroke="none" />
+        <path d="${CLAPPER_BODY_PATH}" />
+      </g>
+      <g class="pa-clapper-arm">
+        <path d="${CLAPPER_ARM_PATH}" fill="currentColor" fill-opacity="0.16" stroke="none" />
         <rect
-          class="pa-clapper-body-fill"
           x="4"
-          y="12.5"
-          width="15"
-          height="11.5"
-          rx="0.8"
-          fill="currentColor"
+          y="6"
+          width="22"
+          height="5"
+          fill="url(#${stripeId})"
           stroke="none"
+          clip-path="url(#${armClipId})"
         />
-        <rect x="4" y="12.5" width="15" height="11.5" rx="0.8" />
-        <rect x="4" y="12.5" width="15" height="3" fill="url(#${stripeId})" stroke="none" />
+        <path d="${CLAPPER_ARM_PATH}" />
       </g>
-      <g id="${armId}" class="clapper-arm pa-clapper-arm">
-        <rect x="4" y="8.5" width="15" height="4" rx="0.5" fill="currentColor" fill-opacity="0.12" stroke="none" />
-        <rect x="4" y="8.5" width="15" height="4" rx="0.5" fill="url(#${stripeId})" stroke="none" />
-        <rect x="4" y="8.5" width="15" height="4" rx="0.5" fill="none" />
-      </g>
-      <circle cx="4" cy="12.5" r="0.85" fill="currentColor" stroke="none" />
+      <circle cx="4" cy="11" r="1.1" fill="currentColor" stroke="none" />
     </svg>`;
   return wrap;
+}
+
+function shieldToggleLabel(show, active) {
+  return active
+    ? `Shield active for ${show} — click to pause`
+    : `Shield paused for ${show} — click to enable`;
+}
+
+function updateShieldCount(shows) {
+  if (!metricsTextEl) return;
+  const activeCount = shows.filter((s) => isShowActive(s)).length;
+  metricsTextEl.textContent = `${activeCount}/${shows.length} Shields Active`;
+}
+
+function rowForShow(show) {
+  return Array.from(listEl.children).find((el) => el.dataset?.show === show) || null;
+}
+
+function playClapSettle(ui) {
+  if (!ui) return;
+  ui.classList.remove("is-clapping");
+  void ui.getBoundingClientRect();
+  ui.classList.add("is-clapping");
+  ui.addEventListener("animationend", () => ui.classList.remove("is-clapping"), { once: true });
+}
+
+/**
+ * Update one row in place. A full renderShows() replaces the clapper element
+ * mid-transition, which cancels the swing animation before it can play.
+ */
+function applyShieldState(show, active, { animate = false } = {}) {
+  const row = rowForShow(show);
+  const input = row?.querySelector(".pa-clapper-input");
+  if (!input) return false;
+
+  row.classList.toggle("show-paused", !active && !pendingKeywordSync.has(show));
+  if (input.checked !== active) input.checked = active;
+  input.setAttribute("aria-label", shieldToggleLabel(show, active));
+  if (animate && !active) playClapSettle(row.querySelector(".pa-clapper-ui"));
+  return true;
 }
 
 function removeIconSvg() {
@@ -188,11 +239,7 @@ function removeIconSvg() {
 
 function renderShows(shows) {
   listEl.innerHTML = "";
-
-  const activeCount = shows.filter((s) => isShowActive(s)).length;
-  if (metricsTextEl) {
-    metricsTextEl.textContent = `${activeCount}/${shows.length} Shields Active`;
-  }
+  updateShieldCount(shows);
 
   if (!shows.length) {
     emptyEl.classList.remove("hidden");
@@ -248,10 +295,7 @@ function renderShows(shows) {
     swInput.className = "pa-clapper-input";
     swInput.dataset.show = show;
     swInput.checked = isShowActive(show);
-    swInput.setAttribute(
-      "aria-label",
-      isShowActive(show) ? `Shield active for ${show} — click to pause` : `Shield paused for ${show} — click to enable`
-    );
+    swInput.setAttribute("aria-label", shieldToggleLabel(show, isShowActive(show)));
     const swUi = clapperboardToggleUi();
     toggleBtn.appendChild(swInput);
     toggleBtn.appendChild(swUi);
@@ -268,7 +312,7 @@ function renderShows(shows) {
       li.setAttribute("aria-busy", "true");
       swInput.disabled = true;
       removeBtn.disabled = true;
-      statusLine.textContent = "Syncing shield data…";
+      statusLine.textContent = "Reading the script…";
       const overlay = document.createElement("div");
       overlay.className = "poster-loading-overlay";
       overlay.setAttribute("aria-hidden", "true");
@@ -289,10 +333,13 @@ function renderShows(shows) {
 }
 
 function setShowStatus(showName, status) {
-  const item = listEl.querySelector(`li[data-show="${CSS.escape(showName)}"]`);
+  const item = rowForShow(showName);
   if (!item) return;
-  item.classList.remove("is-error");
-  if (status === "error") item.classList.add("is-error");
+  item.classList.toggle("is-error", status === "error");
+  const statusLine = item.querySelector(".show-sync-status");
+  if (statusLine) {
+    statusLine.textContent = status === "error" ? "Couldn't read the script — try re-adding it." : "";
+  }
 }
 
 function requestKeywordRefresh(show, isRefresh = false, tmdbSelection = null) {
@@ -393,10 +440,12 @@ listEl.addEventListener("change", async (event) => {
   if (!input) return;
   const showToToggle = input.dataset.show;
   if (!showToToggle) return;
+  const active = input.checked;
   const shows = await loadSyncState();
-  activeShowMap[showToToggle] = input.checked;
+  activeShowMap[showToToggle] = active;
   await saveSyncState(shows);
-  renderShows(shows);
+  applyShieldState(showToToggle, active, { animate: true });
+  updateShieldCount(shows);
 });
 
 listEl.addEventListener("click", async (event) => {
@@ -526,23 +575,19 @@ document.addEventListener("click", (event) => {
   if (!event.target.closest(".input-wrap-v0")) hideSuggestions();
 });
 
-pauseAllBtn?.addEventListener("click", async () => {
+async function setAllShields(active) {
   const shows = await loadSyncState();
   shows.forEach((show) => {
-    activeShowMap[show] = false;
+    activeShowMap[show] = active;
   });
   await saveSyncState(shows);
-  renderShows(shows);
-});
+  const allApplied = shows.every((show) => applyShieldState(show, active, { animate: true }));
+  if (allApplied) updateShieldCount(shows);
+  else renderShows(shows);
+}
 
-enableAllBtn?.addEventListener("click", async () => {
-  const shows = await loadSyncState();
-  shows.forEach((show) => {
-    activeShowMap[show] = true;
-  });
-  await saveSyncState(shows);
-  renderShows(shows);
-});
+pauseAllBtn?.addEventListener("click", () => setAllShields(false));
+enableAllBtn?.addEventListener("click", () => setAllShields(true));
 
 Promise.all([loadSyncState(), loadThumbnails()]).then(([shows]) => {
   renderShows(shows);
