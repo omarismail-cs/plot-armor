@@ -482,6 +482,7 @@ const TIER1_TOKEN_BLOCKLIST = new Set([
 ]);
 let cachedApiKey = null;
 let cachedTmdbReadToken = null;
+let lastSemanticJudgeError = "";
 
 function normalizeList(values) {
   if (!Array.isArray(values)) return [];
@@ -2286,12 +2287,14 @@ async function handleSemanticCheck(
     confidence: 0,
     reason: "semantic-no-match",
   };
+  let judgeFailed = false;
 
   for (const showName of matchedShows) {
     const showContext = showContexts[showName] || createFallbackContext(showName);
     try {
-      llmCalls += 1;
       const verdict = await runSemanticJudge(showName, showContext, text, precedingContext);
+      llmCalls += 1;
+      lastSemanticJudgeError = "";
       const shouldBlur = verdict.isSpoiler && verdict.confidence >= dynamicThreshold;
       debugLog(`${LOG_PREFIX} SEMANTIC_CHECK tier2 result`, {
         showName,
@@ -2326,13 +2329,28 @@ async function handleSemanticCheck(
         };
       }
     } catch (error) {
+      judgeFailed = true;
       const normalizedError = normalizeUnknownError(error);
-      console.error(`${LOG_PREFIX} semantic judge failed`, normalizedError);
+      const message = normalizedError.message || "Unknown error";
+      // One log per distinct failure. A missing key otherwise prints once per post.
+      if (message !== lastSemanticJudgeError) {
+        lastSemanticJudgeError = message;
+        console.error(`${LOG_PREFIX} semantic judge failed: ${message}`);
+      }
     }
   }
 
-  evalCache[cacheKey] = finalVerdict;
-  scheduleEvalCacheFlush();
+  // A thrown judge used to be stored as "not a spoiler", so a cold start with no
+  // key (or a 401) stuck those posts until DETECTOR_VERSION changed.
+  if (!judgeFailed) {
+    evalCache[cacheKey] = finalVerdict;
+    scheduleEvalCacheFlush();
+  } else if (llmCalls === 0) {
+    finalVerdict = {
+      ...finalVerdict,
+      reason: "semantic-unavailable",
+    };
+  }
   debugLog(`${LOG_PREFIX} SEMANTIC_CHECK completed`, {
     cacheKey,
     verdict: finalVerdict,
@@ -2342,6 +2360,12 @@ async function handleSemanticCheck(
     sectionHint,
     analyzedTextLength: evaluationText.length,
   });
+  if (judgeFailed && llmCalls === 0) {
+    return finishCheck(
+      { ...finalVerdict, source: "semantic-unavailable", score: signals.riskScore },
+      { countable: false }
+    );
+  }
   return finishCheck({ ...finalVerdict, source: "semantic-fused", score: signals.riskScore });
   } finally {
     releaseServiceWorkerKeepAlive();
