@@ -95,7 +95,7 @@ chrome.storage.local.set({ evalCache: {} });
 chrome.storage.local.set({ showContexts: {} });
 ```
 
-## Fixture regression (63 cases)
+## Fixture regression (64 cases)
 
 Fixed inputs in `tests/fixtures.json`; runner in `tests/run-fixtures.js`.
 
@@ -120,8 +120,8 @@ If `runPlotArmorFixtures is not defined`, the worker restarted — paste the scr
 **Notes:**
 
 - Hits the live semantic pipeline — consumes OpenAI quota.
-- A full 62-case run with `clearEvalCacheEachCase: true` can take tens of seconds.
-- Runner temporarily overrides sync show state per case and restores it in `finally`.
+- A full run with `clearEvalCacheEachCase: true` can take tens of seconds.
+- Each case passes its `protectedShows` in-memory; the runner never writes to `chrome.storage.sync`.
 
 ## Known limits (dev-facing)
 

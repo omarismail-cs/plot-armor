@@ -60,24 +60,21 @@ function syncAddButtonState() {
 }
 
 function fillPosterImg(img, url, showName = "") {
-  const alt = showName ? `${showName} poster` : "";
+  img.alt = showName ? `${showName} poster` : "";
+  const showEmpty = () => {
+    img.removeAttribute("src");
+    img.classList.add("poster--empty");
+  };
   img.classList.remove("poster--empty");
   if (!url) {
-    img.removeAttribute("src");
-    img.alt = alt;
-    img.classList.add("poster--empty");
+    showEmpty();
     return;
   }
   img.src = url;
-  img.alt = alt;
   img.loading = "lazy";
   img.decoding = "async";
   img.referrerPolicy = "no-referrer";
-  img.onerror = () => {
-    img.removeAttribute("src");
-    img.alt = alt;
-    img.classList.add("poster--empty");
-  };
+  img.onerror = showEmpty;
 }
 
 function saveThumbnails() {
@@ -232,8 +229,7 @@ function removeIconSvg() {
   p1.setAttribute("d", "M18 6 6 18");
   const p2 = document.createElementNS(ns, "path");
   p2.setAttribute("d", "m6 6 12 12");
-  svg.appendChild(p1);
-  svg.appendChild(p2);
+  svg.append(p1, p2);
   return svg;
 }
 
@@ -241,16 +237,10 @@ function renderShows(shows) {
   listEl.innerHTML = "";
   updateShieldCount(shows);
 
-  if (!shows.length) {
-    emptyEl.classList.remove("hidden");
-    if (pauseAllBtn) pauseAllBtn.disabled = true;
-    if (enableAllBtn) enableAllBtn.disabled = true;
-    return;
-  }
-
-  emptyEl.classList.add("hidden");
-  if (pauseAllBtn) pauseAllBtn.disabled = false;
-  if (enableAllBtn) enableAllBtn.disabled = false;
+  const isEmpty = !shows.length;
+  emptyEl.classList.toggle("hidden", !isEmpty);
+  if (pauseAllBtn) pauseAllBtn.disabled = isEmpty;
+  if (enableAllBtn) enableAllBtn.disabled = isEmpty;
 
   shows.forEach((show) => {
     const li = document.createElement("li");
@@ -281,9 +271,7 @@ function renderShows(shows) {
     refEl.className = "ref-code";
     refEl.textContent = refIdForShow(show);
 
-    meta.appendChild(titleEl);
-    meta.appendChild(statusLine);
-    meta.appendChild(refEl);
+    meta.append(titleEl, statusLine, refEl);
 
     const actions = document.createElement("div");
     actions.className = "actions";
@@ -296,9 +284,7 @@ function renderShows(shows) {
     swInput.dataset.show = show;
     swInput.checked = isShowActive(show);
     swInput.setAttribute("aria-label", shieldToggleLabel(show, isShowActive(show)));
-    const swUi = clapperboardToggleUi();
-    toggleBtn.appendChild(swInput);
-    toggleBtn.appendChild(swUi);
+    toggleBtn.append(swInput, clapperboardToggleUi());
 
     const removeBtn = document.createElement("button");
     removeBtn.type = "button";
@@ -322,12 +308,8 @@ function renderShows(shows) {
       posterWrap.appendChild(overlay);
     }
 
-    actions.appendChild(toggleBtn);
-    actions.appendChild(removeBtn);
-
-    li.appendChild(posterWrap);
-    li.appendChild(meta);
-    li.appendChild(actions);
+    actions.append(toggleBtn, removeBtn);
+    li.append(posterWrap, meta, actions);
     listEl.appendChild(li);
   });
 }
@@ -481,6 +463,13 @@ function selectSuggestion(suggestion) {
   syncAddButtonState();
 }
 
+function suggestionThumbFallback() {
+  const fallback = document.createElement("div");
+  fallback.className = "suggestion-thumb-fallback";
+  fallback.textContent = "—";
+  return fallback;
+}
+
 function renderSuggestions(results) {
   suggestionsEl.innerHTML = "";
   if (!results.length) {
@@ -501,10 +490,7 @@ function renderSuggestions(results) {
     thumbWrap.className = "suggestion-thumb-wrap";
     const url = posterUrlFromPath(result.posterPath);
     if (!url) {
-      const fb = document.createElement("div");
-      fb.className = "suggestion-thumb-fallback";
-      fb.textContent = "—";
-      thumbWrap.appendChild(fb);
+      thumbWrap.appendChild(suggestionThumbFallback());
     } else {
       const img = document.createElement("img");
       img.src = url;
@@ -513,11 +499,7 @@ function renderSuggestions(results) {
       img.decoding = "async";
       img.referrerPolicy = "no-referrer";
       img.addEventListener("error", () => {
-        thumbWrap.innerHTML = "";
-        const fb = document.createElement("div");
-        fb.className = "suggestion-thumb-fallback";
-        fb.textContent = "—";
-        thumbWrap.appendChild(fb);
+        thumbWrap.replaceChildren(suggestionThumbFallback());
       });
       thumbWrap.appendChild(img);
     }
@@ -533,11 +515,9 @@ function renderSuggestions(results) {
 
     const textWrap = document.createElement("div");
     textWrap.className = "suggestion-text";
-    textWrap.appendChild(title);
-    textWrap.appendChild(meta);
+    textWrap.append(title, meta);
 
-    item.appendChild(thumbWrap);
-    item.appendChild(textWrap);
+    item.append(thumbWrap, textWrap);
     suggestionsEl.appendChild(item);
   });
 

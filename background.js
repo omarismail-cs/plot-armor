@@ -13,8 +13,6 @@ const FALSE_POSITIVE_INGEST_SECRET_KEY = "FALSE_POSITIVE_INGEST_KEY";
 // Keep local copies for the options-page list AND post to Supabase ingest when .env is configured.
 const KEEP_LOCAL_FALSE_POSITIVE_COPIES = true;
 
-let cachedIngestConfig = null;
-
 const FALSE_POSITIVES_KEY = "false_positives";
 const METRICS_KEY = "pa_metrics";
 const METRICS_ENABLED = true;
@@ -23,6 +21,10 @@ const METRICS_FLUSH_MS = 5000;
 const EVAL_CACHE_FLUSH_EVERY = 25;
 const EVAL_CACHE_FLUSH_MS = 2500;
 
+let cachedIngestConfig = null;
+let cachedApiKey = null;
+let cachedTmdbReadToken = null;
+let lastSemanticJudgeError = "";
 let metricsCache = null;
 let metricsDirty = false;
 let metricsFlushTimer = null;
@@ -31,6 +33,7 @@ let evalCacheMemory = null;
 let evalCacheDirty = false;
 let evalCacheFlushTimer = null;
 let evalCachePendingWrites = 0;
+
 const SIGNAL_PATTERNS = {
   majorSpoilerCues:
     /\b(dies|death|kill(?:s|ed|ing)?|killed|murder(?:ed|s)|shot|shooting|assassinated|betray(?:ed|al)|ending|finale|resurrection|returns?|was behind|turns out|secret identity|twist|fate|killed off|identity is revealed|reveal(?:s|ed|ing)?|impersonates?|frame(?:d|s)?|exposes?|reconcile(?:s|d)?|reopen(?:s|ed)?|incarcerated|imprisoned|collapse(?:d)?|fails?|abandon(?:ed|s)?|leaves?|written out|turning point|breakthrough|acquire(?:s|d)?|multiversal|multiverse|other universes|universes|variants?|sacred timeline|citadel|timeline breaks|branch\s+timelines?|earlier timelines|time heist|infinity stones|passes the shield|stays in the past|forgets?|forgot|forgetting|deceiv(?:e(?:s|d)?|ing)|disguised|regains?|suppress(?:ed|es|ing)?|steps into|reshapes?|genosha|cali\s+cartel|escapes?|escaped|escaping|consolidat\w*|hideouts?|sandworm|duel(?:ing|s)?|fight(?:s|ing)?|rifts?|kneel(?:s|ed|ing)?|reunites?|reunited|canon events|cliffhanger|spider[- ]society|spider[- ]people|wall[- ]crawlers?|alternate\s+Peter|Peter Parkers)\b/i,
@@ -116,15 +119,22 @@ function isBoxOfficeDiscussionContext(text) {
   return isNonViolentShotContext(t) && /\b(?:billion|million|worldwide|gross|office)\b/i.test(t);
 }
 
-function canHardAllowBoxOfficeDiscussion(text, protectedShows) {
+/** Plot-shaped cues that veto every deterministic hard-allow below. */
+function hasPlotRevealCue(text) {
+  return (
+    SIGNAL_PATTERNS.relationshipReveal.test(text) ||
+    SIGNAL_PATTERNS.twistIdentity.test(text) ||
+    SIGNAL_PATTERNS.speculativeLeak.test(text) ||
+    hasOriginRevealCue(text)
+  );
+}
+
+function canHardAllowBoxOfficeDiscussion(text) {
   const t = String(text || "");
   if (!isBoxOfficeDiscussionContext(t)) return false;
   // Opening-weekend / gross chatter about another title is not plot for protected shows.
-  if (SIGNAL_PATTERNS.relationshipReveal.test(t)) return false;
-  if (SIGNAL_PATTERNS.twistIdentity.test(t)) return false;
-  if (SIGNAL_PATTERNS.speculativeLeak.test(t)) return false;
-  if (hasOriginRevealCue(t)) return false;
-  if (scopeHasUnreleasedMediaReveal(t, "")) return false;
+  if (hasPlotRevealCue(t)) return false;
+  if (hasFutureAppearanceInText(t)) return false;
   if (
     /\b(dies|killed|murdered|death of|killed off|betray(?:ed|al)|twist|secret identity|first look|footage from|side[\s-]by[\s-]side)\b/i.test(
       t
@@ -145,10 +155,7 @@ function isExhibitionFormatProductionContext(text) {
 function canHardAllowProductionExhibition(text) {
   const t = String(text || "");
   if (!isExhibitionFormatProductionContext(t)) return false;
-  if (SIGNAL_PATTERNS.relationshipReveal.test(t)) return false;
-  if (SIGNAL_PATTERNS.twistIdentity.test(t)) return false;
-  if (SIGNAL_PATTERNS.speculativeLeak.test(t)) return false;
-  if (hasOriginRevealCue(t)) return false;
+  if (hasPlotRevealCue(t)) return false;
   if (hasFutureAppearanceInText(t)) return false;
   if (/\b(dies|killed|murdered|death of|killed off|betray(?:ed|al)|twist|secret identity)\b/i.test(t)) {
     return false;
@@ -162,17 +169,10 @@ const SPORTS_EVENT_REGEX =
 const SPORTS_TEAM_REGEX =
   /\b(knicks|lakers|celtics|warriors|nets|bulls|heat|bucks|sixers|76ers|nuggets|suns|mavericks|mavs|rockets|spurs|clippers|timberwolves|grizzlies|pelicans|hawks|hornets|magic|pistons|pacers|cavaliers|cavs|raptors|wizards|thunder|blazers|kings|jazz|yankees|dodgers|red sox|mets|phillies|chiefs|eagles|cowboys|patriots|49ers|steelers|ravens|packers|lions|bills|dolphins)\b/i;
 
-const SPORTS_FRAMING_REGEX =
-  /\b(your team|my team|our team|won the game|lost the game|winning the championship|blowout|overtime|final score|point guard|quarterback|touchdown|home run)\b/i;
-
 /** Live sports / NBA-NFL commentary — not TV-plot discussion. */
 function isSportsCommentaryContext(text) {
   const t = String(text || "");
-  if (!t) return false;
-  const hasEvent = SPORTS_EVENT_REGEX.test(t);
-  const hasTeam = SPORTS_TEAM_REGEX.test(t);
-  const hasFraming = SPORTS_FRAMING_REGEX.test(t);
-  return (hasEvent || hasTeam) && (hasEvent || hasFraming || hasTeam);
+  return SPORTS_EVENT_REGEX.test(t) || SPORTS_TEAM_REGEX.test(t);
 }
 
 /** Hyperbolic fight talk ("kill each other") in sports trash-talk, not canon deaths. */
@@ -218,11 +218,8 @@ function canHardAllowCareerAdvice(text, protectedShows) {
   const t = String(text || "");
   if (!isCareerAdviceContext(t)) return false;
   if (protectedShowTitleInText(t, protectedShows)) return false;
-  if (SIGNAL_PATTERNS.relationshipReveal.test(t)) return false;
-  if (SIGNAL_PATTERNS.twistIdentity.test(t)) return false;
-  if (SIGNAL_PATTERNS.speculativeLeak.test(t)) return false;
-  if (hasOriginRevealCue(t)) return false;
-  if (scopeHasUnreleasedMediaReveal(t, "")) return false;
+  if (hasPlotRevealCue(t)) return false;
+  if (hasFutureAppearanceInText(t)) return false;
   return true;
 }
 
@@ -237,11 +234,8 @@ function canHardAllowPromoTrailer(text, protectedShows) {
       !/\b(dies|killed|death of|twist|ending|finale|reveals? that)\b/i.test(t));
   if (!isTrailerPromo) return false;
   if (!protectedShowTitleInText(t, protectedShows)) return false;
-  if (SIGNAL_PATTERNS.relationshipReveal.test(t)) return false;
-  if (SIGNAL_PATTERNS.twistIdentity.test(t)) return false;
-  if (SIGNAL_PATTERNS.speculativeLeak.test(t)) return false;
-  if (hasOriginRevealCue(t)) return false;
-  if (scopeHasUnreleasedMediaReveal(t, "")) return false;
+  if (hasPlotRevealCue(t)) return false;
+  if (hasFutureAppearanceInText(t)) return false;
   if (/\b(first look|footage from|side[\s-]by[\s-]side|vs\.?|versus|apparently)\b/i.test(t)) return false;
   return true;
 }
@@ -260,19 +254,12 @@ function canHardAllowGamingMmoPost(text, protectedShows) {
   const t = String(text || "");
   if (!isGamingMmoContext(t)) return false;
   if (protectedShowTitleInText(t, protectedShows)) return false;
-  if (SIGNAL_PATTERNS.relationshipReveal.test(t)) return false;
-  if (SIGNAL_PATTERNS.twistIdentity.test(t)) return false;
-  if (SIGNAL_PATTERNS.speculativeLeak.test(t)) return false;
-  if (hasOriginRevealCue(t)) return false;
-  return true;
+  return !hasPlotRevealCue(t);
 }
 
 function canHardAllowSportsCommentary(text, deathNameHitCount = 0) {
   if (!isSportsCommentaryContext(text)) return false;
-  if (SIGNAL_PATTERNS.relationshipReveal.test(text)) return false;
-  if (SIGNAL_PATTERNS.twistIdentity.test(text)) return false;
-  if (SIGNAL_PATTERNS.speculativeLeak.test(text)) return false;
-  if (hasOriginRevealCue(text)) return false;
+  if (hasPlotRevealCue(text)) return false;
   if (
     deathNameHitCount > 0 &&
     /\b(dies|death of|killed off)\b/i.test(text) &&
@@ -305,10 +292,6 @@ function isFranchiseBusinessMetaContext(text) {
     return true;
   }
   return false;
-}
-
-function canHardAllowFranchiseBusinessMeta(text) {
-  return isFranchiseBusinessMetaContext(String(text || ""));
 }
 
 /** "as it turns out" in casual speech — not a plot twist. */
@@ -352,9 +335,7 @@ function hasMajorSpoilerCue(text) {
   if (!SIGNAL_PATTERNS.majorSpoilerCues.test(t)) return false;
   if (isForgetAboutColloquialContext(t)) return false;
   if (isMerchandiseReturnContext(t) || isCelebrityExposeTabloidContext(t)) return false;
-  if (/\bturns out\b/i.test(t) && isColloquialTurnsOutContext(t)) return false;
-  if (/\bdead\b/i.test(t) && isDeadColloquialContext(t)) return false;
-  if (/\bforgetting\b/i.test(t) && isForgetfulTrainingContext(t)) return false;
+  if (isColloquialTurnsOutContext(t) || isDeadColloquialContext(t) || isForgetfulTrainingContext(t)) return false;
   if (isColloquialInterpersonalViolence(t)) return false;
 
   // Bare "reveals/revealed/revealing" is too broad in social/news context and
@@ -393,10 +374,7 @@ function canHardAllowReviewMeta(text, deathNameHitCount = 0) {
       /\b(directed by|written by|created by|airs?(?:\s+on|\s+every)?|finale review|episode review)\b/i.test(t));
 
   if (!hasReviewMeta) return false;
-  if (SIGNAL_PATTERNS.relationshipReveal.test(t)) return false;
-  if (SIGNAL_PATTERNS.twistIdentity.test(t)) return false;
-  if (SIGNAL_PATTERNS.speculativeLeak.test(t)) return false;
-  if (hasOriginRevealCue(t)) return false;
+  if (hasPlotRevealCue(t)) return false;
   if (hasDeathCueForSignals(t) && deathNameHitCount > 0) return false;
   if (hasDeathCueForSignals(t) && /\b(dies|killed|murdered|death of|killed off)\b/i.test(t)) return false;
   if (hasMajorSpoilerCue(t) && !/\b(review|reviews|recap|directed by|written by|airs?|reception|premiere)\b/i.test(t)) {
@@ -407,16 +385,6 @@ function canHardAllowReviewMeta(text, deathNameHitCount = 0) {
 
 const HIGH_RISK_SECTION_REGEX = /\b(premise|plot|synopsis|story|characters?)\b/i;
 const LOW_RISK_SECTION_REGEX = /\b(casting|production|reception|reviews?|music|soundtrack|broadcast|distribution|development|accolades?|home media|filming|notes|release|renewal|ratings)\b/i;
-const NARRATIVE_HISTORIAN_SYSTEM_PROMPT = `You are the Plot Armor Narrative Historian. Your job is to extract 100% accurate, canon-only spoilers for the show/movie provided.
-STRICT FACTUAL RULES:
-Death Accuracy: Only list characters in major_death_names if they actually die in the canon. For example, in Daredevil, Wilson Fisk does NOT die; he is imprisoned. Do NOT list characters who are merely defeated or arrested.
-Identity Accuracy: Distinguish between a 'secret identity' being known by friends vs. being 'revealed to the public.' Only list it as a twist if it's a confirmed plot event.
-No Hallucinations: If you are not 100% certain of a death or twist based on the official show ending, omit it.
-STRICT FORMATTING RULES:
-You must return a JSON object with these keys: major_death_names, pivotal_twists, status_changes, high_risk_keywords.
-EVERY ITEM IN THE ARRAYS MUST BE A SINGLE STRING. Do not use nested objects.
-pivotal_twists should be one sentence each: [The Setup] followed by [The Truth].
-MISSION: Provide a forensic, spoiler-heavy breakdown of: [Insert Show Name Here]. Ensure no main characters are falsely listed as dead.`;
 const TIER1_TOKEN_BLOCKLIST = new Set([
   "the",
   "and",
@@ -480,9 +448,6 @@ const TIER1_TOKEN_BLOCKLIST = new Set([
   "steel",
   "ghost",
 ]);
-let cachedApiKey = null;
-let cachedTmdbReadToken = null;
-let lastSemanticJudgeError = "";
 
 function normalizeList(values) {
   if (!Array.isArray(values)) return [];
@@ -501,7 +466,7 @@ function normalizeList(values) {
   return output;
 }
 
-function createFallbackContext(showName) {
+function createFallbackContext() {
   return {
     key_characters: [],
     character_deaths: [],
@@ -512,8 +477,8 @@ function createFallbackContext(showName) {
   };
 }
 
-function parseStoryGraph(rawContext, showName) {
-  if (!rawContext || typeof rawContext !== "object") return createFallbackContext(showName);
+function parseStoryGraph(rawContext) {
+  if (!rawContext || typeof rawContext !== "object") return createFallbackContext();
 
   const sanitizeStrings = (arr, maxLen, minChars = 8) =>
     normalizeList(arr)
@@ -679,10 +644,6 @@ async function flushLocalPersistedState(force = false) {
   }
 }
 
-async function flushMetrics(force = false) {
-  await flushLocalPersistedState(force);
-}
-
 function scheduleMetricsFlush() {
   if (!METRICS_ENABLED) return;
   if (metricsChecksSinceFlush >= METRICS_FLUSH_EVERY) {
@@ -750,10 +711,6 @@ async function ensureEvalCacheLoaded() {
   return evalCacheMemory;
 }
 
-async function flushEvalCache(force = false) {
-  await flushLocalPersistedState(force);
-}
-
 function clearEvalCacheMemory() {
   evalCacheMemory = {};
   evalCacheDirty = false;
@@ -779,31 +736,68 @@ function scheduleEvalCacheFlush() {
   }
 }
 
-async function loadEnvFileMap() {
+function parseEnvText(envText) {
   const entries = {};
-  try {
-    const response = await fetch(chrome.runtime.getURL(".env"));
-    if (!response.ok) return entries;
-    const envText = await response.text();
-    for (const line of envText.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#")) continue;
-      const separatorIndex = trimmed.indexOf("=");
-      if (separatorIndex === -1) continue;
-      const key = trimmed.slice(0, separatorIndex).trim();
-      let value = trimmed.slice(separatorIndex + 1).trim();
-      if (
-        (value.startsWith('"') && value.endsWith('"')) ||
-        (value.startsWith("'") && value.endsWith("'"))
-      ) {
-        value = value.slice(1, -1);
-      }
-      if (key) entries[key] = value;
+  for (const line of envText.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const separatorIndex = trimmed.indexOf("=");
+    if (separatorIndex === -1) continue;
+    const key = trimmed.slice(0, separatorIndex).trim();
+    let value = trimmed.slice(separatorIndex + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
     }
-  } catch (_) {
-    /* no local .env in unpacked build */
+    if (key) entries[key] = value;
   }
   return entries;
+}
+
+async function fetchEnvFileMap() {
+  const response = await fetch(chrome.runtime.getURL(".env"));
+  if (!response.ok) throw new Error("Could not load .env file.");
+  return parseEnvText(await response.text());
+}
+
+async function loadEnvFileMap() {
+  try {
+    return await fetchEnvFileMap();
+  } catch (_) {
+    /* no local .env in unpacked build */
+    return {};
+  }
+}
+
+/** Options-page storage first, then the legacy .env file for backward compatibility. */
+async function loadSecret(storageKey) {
+  try {
+    const stored = await chrome.storage.local.get([storageKey]);
+    if (stored[storageKey]) return stored[storageKey];
+  } catch (error) {
+    console.warn(`${LOG_PREFIX} Failed to load ${storageKey} from storage, trying .env fallback`, error);
+  }
+
+  try {
+    const env = await fetchEnvFileMap();
+    if (env[storageKey]) return env[storageKey];
+  } catch (error) {
+    console.warn(`${LOG_PREFIX} Failed to load .env file`, error);
+  }
+
+  throw new Error(`${storageKey} not found. Please configure it in the extension options page.`);
+}
+
+async function loadOpenAiApiKey() {
+  if (!cachedApiKey) cachedApiKey = await loadSecret("OPENAI_API_KEY");
+  return cachedApiKey;
+}
+
+async function loadTmdbReadToken() {
+  if (!cachedTmdbReadToken) cachedTmdbReadToken = await loadSecret("TMDB_READ_ACCESS_TOKEN");
+  return cachedTmdbReadToken;
 }
 
 async function loadFalsePositiveIngestConfig() {
@@ -829,7 +823,7 @@ async function ingestFalsePositiveReport(report) {
   try {
     extensionVersion = chrome.runtime.getManifest()?.version || "";
   } catch (_) {
-    extensionVersion = "";
+    /* keep empty version */
   }
 
   try {
@@ -913,10 +907,6 @@ function hasFutureAppearanceInText(text) {
   return /\bappear(?:s|ing)?\s+in\b/i.test(t) && SIGNAL_PATTERNS.speculativeLeak.test(t);
 }
 
-function scopeHasUnreleasedMediaReveal(snippetText, fullText = "") {
-  return hasFutureAppearanceInText(snippetText) || hasFutureAppearanceInText(fullText);
-}
-
 /** Coding, journaling apps, career posts — unrelated to shielded titles. */
 function isUnrelatedPersonalContext(text) {
   const t = String(text || "").toLowerCase();
@@ -935,11 +925,8 @@ function canHardAllowUnrelatedPersonalPost(text, protectedShows) {
   const t = String(text || "");
   if (!isUnrelatedPersonalContext(t)) return false;
   if (protectedShowTitleInText(t, protectedShows)) return false;
-  if (SIGNAL_PATTERNS.relationshipReveal.test(t)) return false;
-  if (SIGNAL_PATTERNS.twistIdentity.test(t)) return false;
-  if (SIGNAL_PATTERNS.speculativeLeak.test(t)) return false;
-  if (hasOriginRevealCue(t)) return false;
-  if (scopeHasUnreleasedMediaReveal(t, "")) return false;
+  if (hasPlotRevealCue(t)) return false;
+  if (hasFutureAppearanceInText(t)) return false;
   if (/\b(spoilers?|killed off|dies|death of|plot twist|season finale)\b/i.test(t)) return false;
   return true;
 }
@@ -964,57 +951,8 @@ function looksLikeShowPage(pageUrl, showName) {
     .every((token) => normalizedUrl.includes(token));
 }
 
-async function loadApiKeyFromEnv() {
-  if (cachedApiKey) return cachedApiKey;
-
-  // First try to load from chrome.storage.local (Options page)
-  try {
-    const result = await chrome.storage.local.get(['OPENAI_API_KEY']);
-    if (result.OPENAI_API_KEY) {
-      cachedApiKey = result.OPENAI_API_KEY;
-      return cachedApiKey;
-    }
-  } catch (error) {
-    console.warn(`${LOG_PREFIX} Failed to load API key from storage, trying .env fallback`, error);
-  }
-
-  // Fallback to .env file for backward compatibility
-  try {
-    const envUrl = chrome.runtime.getURL(".env");
-    const response = await fetch(envUrl);
-    if (!response.ok) throw new Error("Could not load .env file.");
-
-    const envText = await response.text();
-    const lines = envText.split(/\r?\n/);
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#")) continue;
-      const separatorIndex = trimmed.indexOf("=");
-      if (separatorIndex === -1) continue;
-
-      const key = trimmed.slice(0, separatorIndex).trim();
-      let value = trimmed.slice(separatorIndex + 1).trim();
-      if (
-        (value.startsWith('"') && value.endsWith('"')) ||
-        (value.startsWith("'") && value.endsWith("'"))
-      ) {
-        value = value.slice(1, -1);
-      }
-
-      if (key === "OPENAI_API_KEY" && value) {
-        cachedApiKey = value;
-        return cachedApiKey;
-      }
-    }
-  } catch (error) {
-    console.warn(`${LOG_PREFIX} Failed to load .env file`, error);
-  }
-
-  throw new Error("OPENAI_API_KEY not found. Please configure it in the extension options page.");
-}
-
 async function callOpenAI(messages, temperature = 0.2, extraBody = {}) {
-  const apiKey = await loadApiKeyFromEnv();
+  const apiKey = await loadOpenAiApiKey();
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: {
@@ -1038,60 +976,11 @@ async function callOpenAI(messages, temperature = 0.2, extraBody = {}) {
   return data?.choices?.[0]?.message?.content || "";
 }
 
-async function loadTmdbReadTokenFromEnv() {
-  if (cachedTmdbReadToken) return cachedTmdbReadToken;
-
-  // First try to load from chrome.storage.local (Options page)
-  try {
-    const result = await chrome.storage.local.get(['TMDB_READ_ACCESS_TOKEN']);
-    if (result.TMDB_READ_ACCESS_TOKEN) {
-      cachedTmdbReadToken = result.TMDB_READ_ACCESS_TOKEN;
-      return cachedTmdbReadToken;
-    }
-  } catch (error) {
-    console.warn(`${LOG_PREFIX} Failed to load TMDB token from storage, trying .env fallback`, error);
-  }
-
-  // Fallback to .env file for backward compatibility
-  try {
-    const envUrl = chrome.runtime.getURL(".env");
-    const response = await fetch(envUrl);
-    if (!response.ok) throw new Error("Could not load .env file.");
-
-    const envText = await response.text();
-    const lines = envText.split(/\r?\n/);
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#")) continue;
-      const separatorIndex = trimmed.indexOf("=");
-      if (separatorIndex === -1) continue;
-
-      const key = trimmed.slice(0, separatorIndex).trim();
-      let value = trimmed.slice(separatorIndex + 1).trim();
-      if (
-        (value.startsWith('"') && value.endsWith('"')) ||
-        (value.startsWith("'") && value.endsWith("'"))
-      ) {
-        value = value.slice(1, -1);
-      }
-
-      if (key === "TMDB_READ_ACCESS_TOKEN" && value) {
-        cachedTmdbReadToken = value;
-        return cachedTmdbReadToken;
-      }
-    }
-  } catch (error) {
-    console.warn(`${LOG_PREFIX} Failed to load .env file`, error);
-  }
-
-  throw new Error("TMDB_READ_ACCESS_TOKEN not found. Please configure it in the extension options page.");
-}
-
 async function searchTmdbTitles(query) {
   const searchQuery = String(query || "").trim();
   if (searchQuery.length < 2) return [];
 
-  const token = await loadTmdbReadTokenFromEnv();
+  const token = await loadTmdbReadToken();
   const url = `https://api.themoviedb.org/3/search/multi?query=${encodeURIComponent(
     searchQuery
   )}&include_adult=false&language=en-US&page=1`;
@@ -1132,7 +1021,7 @@ async function fetchTmdbJson(url, token) {
 
 async function fetchTmdbMediaContext(mediaType, id) {
   if (!id || !["tv", "movie"].includes(mediaType)) return null;
-  const token = await loadTmdbReadTokenFromEnv();
+  const token = await loadTmdbReadToken();
 
   const details = await fetchTmdbJson(
     `https://api.themoviedb.org/3/${mediaType}/${id}?language=en-US`,
@@ -1147,9 +1036,7 @@ async function fetchTmdbMediaContext(mediaType, id) {
       : `https://api.themoviedb.org/3/movie/${id}/credits?language=en-US`;
   const credits = await fetchTmdbJson(creditsUrl, token);
   const keywordPayload = await fetchTmdbJson(
-    mediaType === "tv"
-      ? `https://api.themoviedb.org/3/tv/${id}/keywords`
-      : `https://api.themoviedb.org/3/movie/${id}/keywords`,
+    `https://api.themoviedb.org/3/${mediaType}/${id}/keywords`,
     token
   );
 
@@ -1255,7 +1142,6 @@ async function resolveTmdbContext(showName, tmdbSelection = null) {
   if (!first?.id || !first?.mediaType) return null;
   return fetchTmdbMediaContext(first.mediaType, first.id);
 }
-
 
 function cleanWikitext(raw) {
   return raw
@@ -1378,28 +1264,18 @@ function roundRobin(arrays, limit) {
 }
 
 function mergeSeasonContexts(contexts) {
-  const seenChars = new Set();
-  const merged = { key_characters: [], character_deaths: [], relationships: [], event_facts: [], outcomes: [], safe_topics: [] };
+  const perSeason = (field) => contexts.map((ctx) => normalizeList(ctx[field]));
 
-  // key_characters: deduplicate across seasons preserving order.
-  for (const ctx of contexts) {
-    for (const name of ctx.key_characters || []) {
-      const key = String(name).toLowerCase().trim();
-      if (key && !seenChars.has(key)) {
-        seenChars.add(key);
-        merged.key_characters.push(name);
-      }
-    }
-  }
-  merged.key_characters = merged.key_characters.slice(0, 50);
-
-  // List fields: round-robin so each season contributes equally before hitting the cap.
-  merged.character_deaths = roundRobin(contexts.map((c) => normalizeList(c.character_deaths || [])), 30);
-  merged.event_facts  = roundRobin(contexts.map((c) => normalizeList(c.event_facts  || [])), 30);
-  merged.outcomes     = roundRobin(contexts.map((c) => normalizeList(c.outcomes     || [])), 18);
-  merged.relationships= roundRobin(contexts.map((c) => normalizeList(c.relationships|| [])), 12);
-  merged.safe_topics  = roundRobin(contexts.map((c) => normalizeList(c.safe_topics  || [])),  8);
-  return merged;
+  return {
+    // A single list through roundRobin is just dedupe + cap, preserving season order.
+    key_characters: roundRobin([contexts.flatMap((ctx) => ctx.key_characters || [])], 50),
+    // Round-robin so each season contributes equally before hitting the cap.
+    character_deaths: roundRobin(perSeason("character_deaths"), 30),
+    relationships: roundRobin(perSeason("relationships"), 12),
+    event_facts: roundRobin(perSeason("event_facts"), 30),
+    outcomes: roundRobin(perSeason("outcomes"), 18),
+    safe_topics: roundRobin(perSeason("safe_topics"), 8),
+  };
 }
 
 async function learnShowContext(showName, tmdbContext = null, seasonNumber = null, wikiEpisodes = null) {
@@ -1481,10 +1357,10 @@ Return a JSON object with exactly these keys:
   );
 
   const parsed = JSON.parse(stripToJsonObject(raw));
-  return parseStoryGraph(parsed, showName);
+  return parseStoryGraph(parsed);
 }
 
-async function handleShowAdded(showName, _tmdbSelection = null) {
+async function handleShowAdded(showName, tmdbSelection = null) {
   debugLog(`${LOG_PREFIX} SHOW_ADDED received`, { showName });
   const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY]);
   const showContexts = local[SHOW_CONTEXTS_KEY] || {};
@@ -1493,7 +1369,7 @@ async function handleShowAdded(showName, _tmdbSelection = null) {
   let tmdbContext = null;
 
   try {
-    tmdbContext = await resolveTmdbContext(showName, _tmdbSelection);
+    tmdbContext = await resolveTmdbContext(showName, tmdbSelection);
   } catch (error) {
     console.warn(`${LOG_PREFIX} TMDB context fetch failed`, { showName, error });
   }
@@ -1520,7 +1396,7 @@ async function handleShowAdded(showName, _tmdbSelection = null) {
         cappedSeasons.map((n, i) =>
           learnShowContext(showName, tmdbContext, n, wikiResults[i] || null).catch((err) => {
             console.warn(`${LOG_PREFIX} Season ${n} context failed`, { err });
-            return createFallbackContext(showName);
+            return createFallbackContext();
           })
         )
       );
@@ -1536,7 +1412,7 @@ async function handleShowAdded(showName, _tmdbSelection = null) {
     }
   } catch (error) {
     console.error(`${LOG_PREFIX} Context fetch failed, using fallback`, { showName, error });
-    context = createFallbackContext(showName);
+    context = createFallbackContext();
     usedFallback = true;
   }
 
@@ -1622,8 +1498,6 @@ function tier1AnalyzeShow(textToAnalyze, showContext, showName = "") {
       if (regex.test(normalizedText)) matchedTerms.push(token);
     });
   });
-
-  const uniqueTerms = [...new Set(matchedTerms)];
 
   if (matchedTerms.length) {
     debugLog(`${LOG_PREFIX} Tier1 matched terms`, {
@@ -1802,9 +1676,9 @@ function computeDeterministicSignals({
     return Math.max(maxCount, count);
   }, 0);
   const isLikelyShowPage = matchedShows.some((showName) => looksLikeShowPage(pageUrl, showName));
+  const normalizedText = normalizeForMatch(text);
   const deathNameHitCount = matchedShows.reduce((total, showName) => {
     const deathNames = normalizeList(showContexts?.[showName]?.major_death_names);
-    const normalizedText = normalizeForMatch(text);
     const hits = deathNames.filter((name) => normalizedText.includes(normalizeForMatch(name))).length;
     return total + hits;
   }, 0);
@@ -1845,10 +1719,7 @@ function computeDeterministicSignals({
     hasStrongTier1Anchor(tier1ByShow, matchedShows) ||
     deathNameHitCount > 0;
 
-  if (
-    canHardAllowBoxOfficeDiscussion(text, protectedShows) ||
-    canHardAllowBoxOfficeDiscussion(fullText, protectedShows)
-  ) {
+  if (canHardAllowBoxOfficeDiscussion(text) || canHardAllowBoxOfficeDiscussion(fullText)) {
     return makeDeterministicHardAllow("deterministic-box-office", riskScore);
   }
 
@@ -1918,15 +1789,12 @@ function computeDeterministicSignals({
     return makeDeterministicHardBlock("deterministic-silicon-valley-acquisition-arc", riskScore, 0.8);
   }
 
-  // Unreleased character/plot presence — rumors, leaks, promo, or footage analysis.
-  const unreleasedMediaReveal = scopeHasUnreleasedMediaReveal(text, fullText);
-  const titleAnchored =
-    protectedShowTitleInText(text, matchedShows) ||
-    protectedShowTitleInText(fullText, matchedShows) ||
-    hasStrongTier1Anchor(tier1ByShow, matchedShows);
-  if (canHardAllowFranchiseBusinessMeta(text) || canHardAllowFranchiseBusinessMeta(fullText)) {
+  if (isFranchiseBusinessMetaContext(text) || isFranchiseBusinessMetaContext(fullText)) {
     return makeDeterministicHardAllow("deterministic-franchise-business-meta", riskScore);
   }
+
+  // Unreleased character/plot presence — rumors, leaks, promo, or footage analysis.
+  const unreleasedMediaReveal = hasFutureAppearanceInText(text) || hasFutureAppearanceInText(fullText);
   const showTitleInScope =
     protectedShowTitleInText(text, matchedShows) || protectedShowTitleInText(fullText, matchedShows);
   if (unreleasedMediaReveal && showTitleInScope && !hasRelationshipReveal && !hasTwistIdentity) {
@@ -2040,345 +1908,244 @@ async function handleSemanticCheck(
     if (countable) void recordCheckMetric(verdict, llmCalls);
     return verdict;
   };
+  const hardAllow = (reason, source = "tier0-hard-allow", confidence = 0.03) =>
+    finishCheck({ isSpoiler: false, confidence, reason, matchedShow: "", source, sectionHint, containerTag });
+
   try {
-  const originalText = String(textToAnalyze || "").trim();
-  const text = originalText;
-  if (!text) {
-    debugLog(`${LOG_PREFIX} SEMANTIC_CHECK skipped empty text`);
-    return finishCheck({ isSpoiler: false, reason: "empty-text" }, { countable: false });
-  }
+    const text = String(textToAnalyze || "").trim();
+    if (!text) {
+      debugLog(`${LOG_PREFIX} SEMANTIC_CHECK skipped empty text`);
+      return finishCheck({ isSpoiler: false, reason: "empty-text" }, { countable: false });
+    }
 
-  if (isDeterministicNonFictionSnippet(text)) {
-    return finishCheck({
-      isSpoiler: false,
-      confidence: 0.02,
-      reason: "deterministic-nonfiction-copy",
-      matchedShow: "",
-      source: "tier0-hard-allow",
-      sectionHint,
-      containerTag,
-    });
-  }
+    if (isDeterministicNonFictionSnippet(text)) {
+      return hardAllow("deterministic-nonfiction-copy", "tier0-hard-allow", 0.02);
+    }
 
-  const precedingTrim = String(precedingContext || "").trim();
-  const tier0Scope = [precedingTrim, text].filter(Boolean).join("\n\n");
+    // Tier 0 + Tier 1 scans include preceding context so pronoun-only snippets
+    // still inherit entity hits. The LLM still receives preceding separately.
+    const precedingTrim = String(precedingContext || "").trim();
+    const scanScope = [precedingTrim, text].filter(Boolean).join("\n\n");
 
-  if (canHardAllowSportsCommentary(tier0Scope)) {
-    return finishCheck({
-      isSpoiler: false,
-      confidence: 0.03,
-      reason: "deterministic-sports-commentary",
-      matchedShow: "",
-      source: "tier0-hard-allow",
-      sectionHint,
-      containerTag,
-    });
-  }
+    if (canHardAllowSportsCommentary(scanScope)) return hardAllow("deterministic-sports-commentary");
+    if (canHardAllowProductionExhibition(scanScope)) return hardAllow("deterministic-production-exhibition");
 
-  if (canHardAllowProductionExhibition(tier0Scope)) {
-    return finishCheck({
-      isSpoiler: false,
-      confidence: 0.03,
-      reason: "deterministic-production-exhibition",
-      matchedShow: "",
-      source: "tier0-hard-allow",
-      sectionHint,
-      containerTag,
-    });
-  }
+    const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY]);
+    const showContexts = local[SHOW_CONTEXTS_KEY] || {};
+    const evalCache = await ensureEvalCacheLoaded();
 
-  const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY]);
-  const showContexts = local[SHOW_CONTEXTS_KEY] || {};
-  const evalCache = await ensureEvalCacheLoaded();
-
-  let protectedShows;
-  if (Array.isArray(protectedShowsOverride) && protectedShowsOverride.length) {
-    protectedShows = protectedShowsOverride;
-  } else {
-    const sync = await chrome.storage.sync.get(["protectedShows", "activeProtectedShows"]);
-    const allProtectedShows = Array.isArray(sync.protectedShows) ? sync.protectedShows : [];
-    const activeMap =
-      sync.activeProtectedShows && typeof sync.activeProtectedShows === "object"
-        ? sync.activeProtectedShows
-        : {};
-    protectedShows = allProtectedShows.filter((show) => activeMap[show] !== false);
-  }
-
-  if (!protectedShows.length) {
-    return finishCheck({ isSpoiler: false, reason: "no-active-shows" }, { countable: false });
-  }
-
-  if (canHardAllowCareerAdvice(tier0Scope, protectedShows)) {
-    return finishCheck({
-      isSpoiler: false,
-      confidence: 0.03,
-      reason: "deterministic-career-advice",
-      matchedShow: "",
-      source: "tier0-hard-allow",
-      sectionHint,
-      containerTag,
-    });
-  }
-
-  if (canHardAllowGamingMmoPost(tier0Scope, protectedShows)) {
-    return finishCheck({
-      isSpoiler: false,
-      confidence: 0.03,
-      reason: "deterministic-gaming-mmo",
-      matchedShow: "",
-      source: "tier0-hard-allow",
-      sectionHint,
-      containerTag,
-    });
-  }
-
-  if (canHardAllowPromoTrailer(tier0Scope, protectedShows)) {
-    return finishCheck({
-      isSpoiler: false,
-      confidence: 0.03,
-      reason: "deterministic-promo-trailer",
-      matchedShow: "",
-      source: "tier0-hard-allow",
-      sectionHint,
-      containerTag,
-    });
-  }
-
-  if (canHardAllowFranchiseBusinessMeta(tier0Scope)) {
-    return finishCheck({
-      isSpoiler: false,
-      confidence: 0.03,
-      reason: "deterministic-franchise-business-meta",
-      matchedShow: "",
-      source: "tier0-hard-allow",
-      sectionHint,
-      containerTag,
-    });
-  }
-
-  // Tier 1 + escalation scan: include preceding context so pronoun-only snippets
-  // still inherit entity hits. The LLM still receives preceding separately.
-  const tier1Scope = [precedingTrim, text].filter(Boolean).join("\n\n");
-
-  const tier1ByShow = {};
-  const matchedShows = protectedShows.filter((showName) => {
-    const analysis = tier1AnalyzeShow(tier1Scope, showContexts[showName], showName);
-    tier1ByShow[showName] = analysis;
-    return analysis.isMatch;
-  });
-  debugLog(`${LOG_PREFIX} SEMANTIC_CHECK tier1 result`, {
-    textLength: text.length,
-    protectedShows: protectedShows.length,
-    matchedShows,
-  });
-
-  if (canHardAllowBoxOfficeDiscussion(text, protectedShows)) {
-    return finishCheck({
-      isSpoiler: false,
-      confidence: 0.03,
-      reason: "deterministic-box-office",
-      matchedShow: "",
-      source: "tier1-hard-allow",
-      sectionHint,
-      containerTag,
-    });
-  }
-
-  if (canHardAllowUnrelatedPersonalPost(text, protectedShows)) {
-    return finishCheck({
-      isSpoiler: false,
-      confidence: 0.03,
-      reason: "deterministic-unrelated-personal",
-      matchedShow: "",
-      source: "tier1-hard-allow",
-      sectionHint,
-      containerTag,
-    });
-  }
-
-  // No Tier 1 match: on real pages, only escalate for self-labelled spoilers or
-  // speculative-leak phrasing (v14.4+) — generic "killed/shooting" must not fan out to
-  // the LLM for every shield. The fixture harness (containerTag FIXTURE) has no
-  // guaranteed showContexts in storage, so Tier 1 often misses Joel/Ned/etc.; always
-  // run the semantic judge there so tests/run-fixtures.js stays meaningful.
-  const isFixtureCheck = String(containerTag || "").trim() === "FIXTURE";
-  const selfLabelsSpoiler = /\bspoilers?\b/i.test(tier1Scope);
-  if (!matchedShows.length) {
-    if (isFixtureCheck) {
-      debugLog(`${LOG_PREFIX} SEMANTIC_CHECK escalating to LLM (fixture-harness)`, {
-        protectedShows: protectedShows.length,
-      });
-      matchedShows.push(...protectedShows);
+    let protectedShows;
+    if (Array.isArray(protectedShowsOverride) && protectedShowsOverride.length) {
+      protectedShows = protectedShowsOverride;
     } else {
-      const isSpeculativeLeak = SIGNAL_PATTERNS.speculativeLeak.test(tier1Scope);
-      const futureAppearanceRumor =
-        hasFutureAppearanceInText(tier1Scope) && protectedShowTitleInText(tier1Scope, protectedShows);
-      if (!selfLabelsSpoiler && !isSpeculativeLeak && !futureAppearanceRumor) {
-        return finishCheck({ isSpoiler: false, reason: "tier1-no-match", source: "tier1-no-match" });
+      const sync = await chrome.storage.sync.get(["protectedShows", "activeProtectedShows"]);
+      const allProtectedShows = Array.isArray(sync.protectedShows) ? sync.protectedShows : [];
+      const activeMap =
+        sync.activeProtectedShows && typeof sync.activeProtectedShows === "object"
+          ? sync.activeProtectedShows
+          : {};
+      protectedShows = allProtectedShows.filter((show) => activeMap[show] !== false);
+    }
+
+    if (!protectedShows.length) {
+      return finishCheck({ isSpoiler: false, reason: "no-active-shows" }, { countable: false });
+    }
+
+    if (canHardAllowCareerAdvice(scanScope, protectedShows)) return hardAllow("deterministic-career-advice");
+    if (canHardAllowGamingMmoPost(scanScope, protectedShows)) return hardAllow("deterministic-gaming-mmo");
+    if (canHardAllowPromoTrailer(scanScope, protectedShows)) return hardAllow("deterministic-promo-trailer");
+    if (isFranchiseBusinessMetaContext(scanScope)) return hardAllow("deterministic-franchise-business-meta");
+
+    const tier1ByShow = {};
+    const matchedShows = protectedShows.filter((showName) => {
+      const analysis = tier1AnalyzeShow(scanScope, showContexts[showName], showName);
+      tier1ByShow[showName] = analysis;
+      return analysis.isMatch;
+    });
+    debugLog(`${LOG_PREFIX} SEMANTIC_CHECK tier1 result`, {
+      textLength: text.length,
+      protectedShows: protectedShows.length,
+      matchedShows,
+    });
+
+    if (canHardAllowBoxOfficeDiscussion(text)) {
+      return hardAllow("deterministic-box-office", "tier1-hard-allow");
+    }
+    if (canHardAllowUnrelatedPersonalPost(text, protectedShows)) {
+      return hardAllow("deterministic-unrelated-personal", "tier1-hard-allow");
+    }
+
+    // No Tier 1 match: on real pages, only escalate for self-labelled spoilers or
+    // speculative-leak phrasing (v14.4+) — generic "killed/shooting" must not fan out to
+    // the LLM for every shield. The fixture harness (containerTag FIXTURE) has no
+    // guaranteed showContexts in storage, so Tier 1 often misses Joel/Ned/etc.; always
+    // run the semantic judge there so tests/run-fixtures.js stays meaningful.
+    if (!matchedShows.length) {
+      let escalationReason = "fixture-harness";
+      if (String(containerTag || "").trim() !== "FIXTURE") {
+        const selfLabelsSpoiler = /\bspoilers?\b/i.test(scanScope);
+        const isSpeculativeLeak = SIGNAL_PATTERNS.speculativeLeak.test(scanScope);
+        const futureAppearanceRumor =
+          hasFutureAppearanceInText(scanScope) && protectedShowTitleInText(scanScope, protectedShows);
+        if (!selfLabelsSpoiler && !isSpeculativeLeak && !futureAppearanceRumor) {
+          return finishCheck({ isSpoiler: false, reason: "tier1-no-match", source: "tier1-no-match" });
+        }
+        escalationReason = selfLabelsSpoiler
+          ? "self-labelled-spoiler"
+          : futureAppearanceRumor
+            ? "future-appearance-rumor"
+            : "speculative-leak-cue";
       }
-      const escalationReason = selfLabelsSpoiler
-        ? "self-labelled-spoiler"
-        : futureAppearanceRumor
-          ? "future-appearance-rumor"
-          : "speculative-leak-cue";
       debugLog(`${LOG_PREFIX} SEMANTIC_CHECK escalating to LLM (${escalationReason})`, {
         protectedShows: protectedShows.length,
       });
       matchedShows.push(...protectedShows);
     }
-  }
 
-  // Evaluate the highest-risk snippet inside long blocks for better relevance.
-  const evaluationText = pickBestEvaluationText(text, matchedShows, showContexts);
+    // Evaluate the highest-risk snippet inside long blocks for better relevance.
+    const evaluationText = pickBestEvaluationText(text, matchedShows, showContexts);
 
-  const signals = computeDeterministicSignals({
-    text: evaluationText,
-    fullText: text,
-    pageUrl,
-    sectionHint,
-    matchedShows,
-    protectedShows,
-    tier1ByShow,
-    showContexts,
-  });
-  const dynamicThreshold = getDynamicThreshold(signals.riskScore);
-
-  if (signals.hardAllow.matched) {
-    return finishCheck({
-      isSpoiler: false,
-      confidence: 0.05,
-      reason: signals.hardAllow.reason,
-      source: "tier1-hard-allow",
-      score: signals.riskScore,
+    const signals = computeDeterministicSignals({
+      text: evaluationText,
+      fullText: text,
+      pageUrl,
       sectionHint,
-      containerTag,
+      matchedShows,
+      protectedShows,
+      tier1ByShow,
+      showContexts,
     });
-  }
+    const dynamicThreshold = getDynamicThreshold(signals.riskScore);
 
-  if (signals.hardBlock.matched) {
-    return finishCheck({
-      isSpoiler: true,
-      confidence: 0.95,
-      reason: signals.hardBlock.reason,
-      matchedShow: matchedShows[0],
-      source: "tier1-hard-block",
-      score: signals.riskScore,
-      sectionHint,
-      containerTag,
-    });
-  }
-
-  const cacheKey = hashText(
-    `${DETECTOR_VERSION}::${evaluationText}::${evalCachePageBucket(pageUrl)}::${normalizeForMatch(
-      sectionHint
-    )}::${containerTag}::${normalizeForMatch(precedingTrim.slice(0, 480))}::${[...matchedShows].sort().join("|")}`
-  );
-  if (evalCache[cacheKey] && typeof evalCache[cacheKey] === "object") {
-    debugLog(`${LOG_PREFIX} SEMANTIC_CHECK cache-hit`, {
-      cacheKey,
-      verdict: evalCache[cacheKey],
-    });
-    return finishCheck({ ...evalCache[cacheKey], source: "cache-hit" });
-  }
-
-  // Tier 2: semantic LLM judgement
-  let finalVerdict = {
-    isSpoiler: false,
-    confidence: 0,
-    reason: "semantic-no-match",
-  };
-  let judgeFailed = false;
-
-  for (const showName of matchedShows) {
-    const showContext = showContexts[showName] || createFallbackContext(showName);
-    try {
-      const verdict = await runSemanticJudge(showName, showContext, text, precedingContext);
-      llmCalls += 1;
-      lastSemanticJudgeError = "";
-      const shouldBlur = verdict.isSpoiler && verdict.confidence >= dynamicThreshold;
-      debugLog(`${LOG_PREFIX} SEMANTIC_CHECK tier2 result`, {
-        showName,
-        verdict,
-        shouldBlur,
-        dynamicThreshold,
-        riskScore: signals.riskScore,
+    if (signals.hardAllow.matched) {
+      return finishCheck({
+        isSpoiler: false,
+        confidence: 0.05,
+        reason: signals.hardAllow.reason,
+        source: "tier1-hard-allow",
+        score: signals.riskScore,
+        sectionHint,
+        containerTag,
       });
+    }
 
-      if (shouldBlur) {
-        finalVerdict = {
-          isSpoiler: true,
-          confidence: verdict.confidence,
-          reason: verdict.reason || "semantic-high-confidence",
-          matchedShow: showName,
-          score: signals.riskScore,
-          sectionHint,
-          containerTag,
-          analyzedTextLength: evaluationText.length,
-        };
-        break;
-      } else if (verdict.isSpoiler) {
-        finalVerdict = {
-          isSpoiler: false,
-          confidence: verdict.confidence,
-          reason: verdict.reason || "semantic-below-threshold",
-          matchedShow: showName,
-          score: signals.riskScore,
-          sectionHint,
-          containerTag,
-          analyzedTextLength: evaluationText.length,
-        };
-      }
-    } catch (error) {
-      judgeFailed = true;
-      const normalizedError = normalizeUnknownError(error);
-      const message = normalizedError.message || "Unknown error";
-      // One log per distinct failure. A missing key otherwise prints once per post.
-      if (message !== lastSemanticJudgeError) {
-        lastSemanticJudgeError = message;
-        console.error(`${LOG_PREFIX} semantic judge failed: ${message}`);
+    if (signals.hardBlock.matched) {
+      return finishCheck({
+        isSpoiler: true,
+        confidence: 0.95,
+        reason: signals.hardBlock.reason,
+        matchedShow: matchedShows[0],
+        source: "tier1-hard-block",
+        score: signals.riskScore,
+        sectionHint,
+        containerTag,
+      });
+    }
+
+    const cacheKey = hashText(
+      `${DETECTOR_VERSION}::${evaluationText}::${evalCachePageBucket(pageUrl)}::${normalizeForMatch(
+        sectionHint
+      )}::${containerTag}::${normalizeForMatch(precedingTrim.slice(0, 480))}::${[...matchedShows].sort().join("|")}`
+    );
+    if (evalCache[cacheKey] && typeof evalCache[cacheKey] === "object") {
+      debugLog(`${LOG_PREFIX} SEMANTIC_CHECK cache-hit`, {
+        cacheKey,
+        verdict: evalCache[cacheKey],
+      });
+      return finishCheck({ ...evalCache[cacheKey], source: "cache-hit" });
+    }
+
+    // Tier 2: semantic LLM judgement
+    let finalVerdict = {
+      isSpoiler: false,
+      confidence: 0,
+      reason: "semantic-no-match",
+    };
+    let judgeFailed = false;
+
+    for (const showName of matchedShows) {
+      const showContext = showContexts[showName] || createFallbackContext();
+      try {
+        const verdict = await runSemanticJudge(showName, showContext, text, precedingContext);
+        llmCalls += 1;
+        lastSemanticJudgeError = "";
+        const shouldBlur = verdict.isSpoiler && verdict.confidence >= dynamicThreshold;
+        debugLog(`${LOG_PREFIX} SEMANTIC_CHECK tier2 result`, {
+          showName,
+          verdict,
+          shouldBlur,
+          dynamicThreshold,
+          riskScore: signals.riskScore,
+        });
+
+        if (shouldBlur) {
+          finalVerdict = {
+            isSpoiler: true,
+            confidence: verdict.confidence,
+            reason: verdict.reason || "semantic-high-confidence",
+            matchedShow: showName,
+            score: signals.riskScore,
+            sectionHint,
+            containerTag,
+            analyzedTextLength: evaluationText.length,
+          };
+          break;
+        } else if (verdict.isSpoiler) {
+          finalVerdict = {
+            isSpoiler: false,
+            confidence: verdict.confidence,
+            reason: verdict.reason || "semantic-below-threshold",
+            matchedShow: showName,
+            score: signals.riskScore,
+            sectionHint,
+            containerTag,
+            analyzedTextLength: evaluationText.length,
+          };
+        }
+      } catch (error) {
+        judgeFailed = true;
+        const normalizedError = normalizeUnknownError(error);
+        const message = normalizedError.message || "Unknown error";
+        // One log per distinct failure. A missing key otherwise prints once per post.
+        if (message !== lastSemanticJudgeError) {
+          lastSemanticJudgeError = message;
+          console.error(`${LOG_PREFIX} semantic judge failed: ${message}`);
+        }
       }
     }
-  }
 
-  // A thrown judge used to be stored as "not a spoiler", so a cold start with no
-  // key (or a 401) stuck those posts until DETECTOR_VERSION changed.
-  if (!judgeFailed) {
-    evalCache[cacheKey] = finalVerdict;
-    scheduleEvalCacheFlush();
-  } else if (llmCalls === 0) {
-    finalVerdict = {
-      ...finalVerdict,
-      reason: "semantic-unavailable",
-    };
-  }
-  debugLog(`${LOG_PREFIX} SEMANTIC_CHECK completed`, {
-    cacheKey,
-    verdict: finalVerdict,
-    threshold: dynamicThreshold,
-    baseThreshold: SPOILER_CONFIDENCE_THRESHOLD,
-    riskScore: signals.riskScore,
-    sectionHint,
-    analyzedTextLength: evaluationText.length,
-  });
-  if (judgeFailed && llmCalls === 0) {
-    return finishCheck(
-      { ...finalVerdict, source: "semantic-unavailable", score: signals.riskScore },
-      { countable: false }
-    );
-  }
-  return finishCheck({ ...finalVerdict, source: "semantic-fused", score: signals.riskScore });
+    // A thrown judge used to be stored as "not a spoiler", so a cold start with no
+    // key (or a 401) stuck those posts until DETECTOR_VERSION changed.
+    const judgeUnavailable = judgeFailed && llmCalls === 0;
+    if (!judgeFailed) {
+      evalCache[cacheKey] = finalVerdict;
+      scheduleEvalCacheFlush();
+    } else if (judgeUnavailable) {
+      finalVerdict = { ...finalVerdict, reason: "semantic-unavailable" };
+    }
+    debugLog(`${LOG_PREFIX} SEMANTIC_CHECK completed`, {
+      cacheKey,
+      verdict: finalVerdict,
+      threshold: dynamicThreshold,
+      baseThreshold: SPOILER_CONFIDENCE_THRESHOLD,
+      riskScore: signals.riskScore,
+      sectionHint,
+      analyzedTextLength: evaluationText.length,
+    });
+    if (judgeUnavailable) {
+      return finishCheck(
+        { ...finalVerdict, source: "semantic-unavailable", score: signals.riskScore },
+        { countable: false }
+      );
+    }
+    return finishCheck({ ...finalVerdict, source: "semantic-fused", score: signals.riskScore });
   } finally {
     releaseServiceWorkerKeepAlive();
   }
 }
 
 chrome.runtime.onMessage.addListener((message, sender) => {
-  const type = message?.type;
-  const showName = message?.showName;
-  const textToAnalyze = message?.textToAnalyze;
-  const sectionHint = message?.sectionHint;
-  const containerTag = message?.containerTag;
-  const precedingContext = message?.precedingContext;
+  const { type, showName, textToAnalyze, sectionHint, containerTag, precedingContext } = message || {};
 
   debugLog(`${LOG_PREFIX} message received`, {
     type,
@@ -2401,12 +2168,8 @@ chrome.runtime.onMessage.addListener((message, sender) => {
         message?.protectedShows
       );
     }
-    if (type === "GET_METRICS") {
-      return getMetricsSummary();
-    }
-    if (type === "RESET_METRICS") {
-      return resetMetrics();
-    }
+    if (type === "GET_METRICS") return getMetricsSummary();
+    if (type === "RESET_METRICS") return resetMetrics();
     if (type === "BLUR_APPLIED") {
       debugLog(`${LOG_PREFIX} BLUR_APPLIED`, {
         href: message?.href,
@@ -2462,9 +2225,6 @@ chrome.runtime.onMessage.addListener((message, sender) => {
         stack: normalizedError.stack,
         details: normalizedError.details,
       });
-      if (type === "SHOW_ADDED" && showName) {
-        setShowLoadStatus(showName, { state: "error", error: normalizedError.message }).catch(() => {});
-      }
       return { ok: false, error: normalizedError.message };
     });
 });

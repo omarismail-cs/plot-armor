@@ -27,13 +27,8 @@ async function loadSavedKeys() {
       "TMDB_READ_ACCESS_TOKEN",
     ]);
 
-    if (result.OPENAI_API_KEY) {
-      openaiKeyInput.value = result.OPENAI_API_KEY;
-    }
-
-    if (result.TMDB_READ_ACCESS_TOKEN) {
-      tmdbTokenInput.value = result.TMDB_READ_ACCESS_TOKEN;
-    }
+    if (result.OPENAI_API_KEY) openaiKeyInput.value = result.OPENAI_API_KEY;
+    if (result.TMDB_READ_ACCESS_TOKEN) tmdbTokenInput.value = result.TMDB_READ_ACCESS_TOKEN;
   } catch (error) {
     console.error("Error loading saved keys:", error);
   }
@@ -92,6 +87,14 @@ function showClearReportsConfirm(count) {
   clearReportsConfirmEl?.classList.remove("hidden");
 }
 
+function reportTag(text, { isReason = false } = {}) {
+  const tag = document.createElement("span");
+  tag.className = isReason ? "report-tag report-tag--reason" : "report-tag";
+  tag.textContent = text;
+  if (isReason) tag.title = text;
+  return tag;
+}
+
 function renderReports(reports) {
   const items = [...reports].reverse();
   const count = items.length;
@@ -136,38 +139,14 @@ function renderReports(reports) {
     const meta = document.createElement("div");
     meta.className = "report-meta";
 
-    if (report.reason) {
-      const tag = document.createElement("span");
-      tag.className = "report-tag report-tag--reason";
-      tag.textContent = report.reason;
-      tag.title = report.reason;
-      meta.appendChild(tag);
-    }
-    if (report.source) {
-      const tag = document.createElement("span");
-      tag.className = "report-tag";
-      tag.textContent = report.source;
-      meta.appendChild(tag);
-    }
+    if (report.reason) meta.appendChild(reportTag(report.reason, { isReason: true }));
+    if (report.source) meta.appendChild(reportTag(report.source));
     if (typeof report.confidence === "number") {
-      const tag = document.createElement("span");
-      tag.className = "report-tag";
-      tag.textContent = `${(report.confidence * 100).toFixed(0)}% conf`;
-      meta.appendChild(tag);
+      meta.appendChild(reportTag(`${(report.confidence * 100).toFixed(0)}% conf`));
     }
-    if (report.detectorVersion) {
-      const tag = document.createElement("span");
-      tag.className = "report-tag";
-      tag.textContent = report.detectorVersion;
-      meta.appendChild(tag);
-    }
+    if (report.detectorVersion) meta.appendChild(reportTag(report.detectorVersion));
     const host = hostLabelFromUrl(report.url);
-    if (host) {
-      const tag = document.createElement("span");
-      tag.className = "report-tag";
-      tag.textContent = host;
-      meta.appendChild(tag);
-    }
+    if (host) meta.appendChild(reportTag(host));
 
     const snippet = document.createElement("p");
     snippet.className = "report-snippet";
@@ -196,15 +175,12 @@ function renderReports(reports) {
       try {
         await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
         copyBtn.textContent = "copied";
-        setTimeout(() => {
-          copyBtn.textContent = "copy json";
-        }, 1200);
       } catch (_) {
         copyBtn.textContent = "copy failed";
-        setTimeout(() => {
-          copyBtn.textContent = "copy json";
-        }, 1200);
       }
+      setTimeout(() => {
+        copyBtn.textContent = "copy json";
+      }, 1200);
     });
     li.appendChild(copyBtn);
     reportsListEl.appendChild(li);
@@ -224,14 +200,8 @@ form.addEventListener("submit", async (e) => {
 
   try {
     const dataToSave = {};
-
-    if (openaiKey) {
-      dataToSave.OPENAI_API_KEY = openaiKey;
-    }
-
-    if (tmdbToken) {
-      dataToSave.TMDB_READ_ACCESS_TOKEN = tmdbToken;
-    }
+    if (openaiKey) dataToSave.OPENAI_API_KEY = openaiKey;
+    if (tmdbToken) dataToSave.TMDB_READ_ACCESS_TOKEN = tmdbToken;
 
     await chrome.storage.local.set(dataToSave);
     showStatus("✓ Settings saved successfully!");
@@ -242,9 +212,7 @@ form.addEventListener("submit", async (e) => {
 });
 
 clearBtn.addEventListener("click", async () => {
-  if (!confirm("Clear all saved API keys?")) {
-    return;
-  }
+  if (!confirm("Clear all saved API keys?")) return;
 
   try {
     await chrome.storage.local.remove(["OPENAI_API_KEY", "TMDB_READ_ACCESS_TOKEN"]);

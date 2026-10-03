@@ -9,8 +9,7 @@ const MAX_ANALYZE_CHARS = 900;
 const DEBOUNCE_MS = 100;
 const EVAL_CONCURRENCY_LIMIT = 5;
 const PREFETCH_MARGIN_PX = 1400;
-const FALLBACK_SELECTOR = "[id='mw-content-text'] .mw-parser-output > p, [id='mw-content-text'] .mw-parser-output td.summary, [id='mw-content-text'] .mw-parser-output td.description";
-const FALLBACK_EXCLUDE_SELECTOR =
+const EXCLUDE_SELECTOR =
   "nav, .toc, .toclevel-1, .toclevel-2, .toclevel-3, .infobox, .references, .metadata, header, footer, aside";
 const REDDIT_COMMENT_SELECTOR =
   "shreddit-comment, [data-testid='comment'], [data-test-id='comment'], article[thingid^='t1_'], div[id^='comment-thing-']";
@@ -45,6 +44,23 @@ const PLOT_ARMOR_EXCLUDED_HOST_PREFIXES = [
 const PLOT_ARMOR_EXCLUDED_PATH_RE =
   /^\/(chat|c|compose|inbox|mail|login|signin|signup|account|settings|admin|dashboard)(\/|$)/i;
 
+function collapseWhitespace(value) {
+  return String(value || "").replace(/\s+/g, " ").trim();
+}
+
+function isXHost() {
+  const host = location.hostname.toLowerCase();
+  return host.includes("twitter.com") || host.includes("x.com");
+}
+
+function isRedditHost() {
+  return location.hostname.toLowerCase().includes("reddit.com");
+}
+
+function isWikipediaHost() {
+  return location.hostname.toLowerCase().includes("wikipedia.org");
+}
+
 function hostMatchesSuffix(hostname, suffix) {
   const host = String(hostname || "").toLowerCase();
   const base = String(suffix || "").toLowerCase();
@@ -64,13 +80,7 @@ function isPlotArmorExcludedPath() {
 
 /** First-class feed targets (custom selectors). */
 function isPlotArmorSupportedHost() {
-  const host = location.hostname.toLowerCase();
-  return (
-    host.includes("reddit.com") ||
-    host.includes("twitter.com") ||
-    host.includes("x.com") ||
-    host.includes("wikipedia.org")
-  );
+  return isRedditHost() || isXHost() || isWikipediaHost();
 }
 
 /** Chat / compose UIs: big contenteditable or textarea in view — not spoiler feeds. */
@@ -100,8 +110,7 @@ function isLikelyReadOnlyContentPage() {
   if (/^article$/i.test(ogType)) return true;
 
   for (const el of document.querySelectorAll("article, [role='article']")) {
-    const text = (el.innerText || "").replace(/\s+/g, " ").trim();
-    if (text.length >= MIN_TEXT_LENGTH) return true;
+    if (collapseWhitespace(el.innerText).length >= MIN_TEXT_LENGTH) return true;
   }
   return false;
 }
@@ -176,6 +185,8 @@ const redditUserRevealedKeys = new Set();
 const plotArmorRevealNodes = new WeakMap();
 const evaluationGeneration = new WeakMap();
 const pendingRedditReportSessions = new WeakMap();
+const pendingEvaluationQueue = [];
+let activeEvaluations = 0;
 let redditEarlyRevealInstalled = false;
 
 /** X virtualizes timeline cells; we must unobserve removed nodes or IO holds strong refs and scroll/load stalls. */
@@ -190,10 +201,7 @@ function cleanupObservedContainer(container) {
   intersectionObserver.unobserve(container);
   observedContainers.delete(container);
   visibleContainers.delete(container);
-  queuedContainers.delete(container);
-  for (let i = pendingEvaluationQueue.length - 1; i >= 0; i -= 1) {
-    if (pendingEvaluationQueue[i] === container) pendingEvaluationQueue.splice(i, 1);
-  }
+  cancelPendingEvaluation(container);
   container.removeAttribute(VISIBLE_ATTR);
   if (revealed) {
     container.setAttribute(PROCESSED_ATTR, "1");
@@ -212,12 +220,9 @@ function cleanupRemovedSubtree(root) {
   root.querySelectorAll(sel).forEach((el) => toClean.push(el));
   toClean.forEach((el) => cleanupObservedContainer(el));
 }
-const pendingEvaluationQueue = [];
-let activeEvaluations = 0;
 
 function getCandidateSelector() {
-  const host = location.hostname.toLowerCase();
-  if (host.includes("reddit.com")) {
+  if (isRedditHost()) {
     return [
       "shreddit-post",
       "shreddit-comment",
@@ -230,10 +235,10 @@ function getCandidateSelector() {
       "article",
     ].join(", ");
   }
-  if (host.includes("twitter.com") || host.includes("x.com")) {
+  if (isXHost()) {
     return 'article[data-testid="tweet"], [data-testid="cellInnerDiv"] article';
   }
-  if (host.includes("wikipedia.org")) {
+  if (isWikipediaHost()) {
     return [
       "[id='mw-content-text'] .mw-parser-output > p",
       "[id='mw-content-text'] .mw-parser-output > ul > li",
@@ -591,15 +596,6 @@ function ensureContainerPosition(container) {
   }
 }
 
-function isXHost() {
-  const host = location.hostname.toLowerCase();
-  return host.includes("twitter.com") || host.includes("x.com");
-}
-
-function isRedditHost() {
-  return location.hostname.toLowerCase().includes("reddit.com");
-}
-
 function isRedditCommentContainer(container) {
   if (!(container instanceof Element)) return false;
   return (
@@ -615,26 +611,19 @@ function findRedditCommentBody(container) {
     return null;
   }
 
+  const hasCopy = (el) => el instanceof Element && collapseWhitespace(el.innerText).length >= 5;
+
   const slotted = container.querySelector(':scope > [slot="comment"]');
   if (slotted instanceof Element) {
     const rtjson = slotted.querySelector('[id$="-comment-rtjson-content"], [id$="-post-rtjson-content"]');
-    if (rtjson instanceof Element) {
-      const text = (rtjson.innerText || "").replace(/\s+/g, " ").trim();
-      if (text.length >= 5) return rtjson;
-    }
-    const text = (slotted.innerText || "").replace(/\s+/g, " ").trim();
-    if (text.length >= 5) return slotted;
+    if (hasCopy(rtjson)) return rtjson;
+    if (hasCopy(slotted)) return slotted;
   }
 
   const directRtjson = container.querySelector(
     ':scope [id$="-comment-rtjson-content"], :scope [id$="-post-rtjson-content"]'
   );
-  if (directRtjson instanceof Element) {
-    const text = (directRtjson.innerText || "").replace(/\s+/g, " ").trim();
-    if (text.length >= 5) return directRtjson;
-  }
-
-  return null;
+  return hasCopy(directRtjson) ? directRtjson : null;
 }
 
 function getPlotArmorBlurSurface(container) {
@@ -676,11 +665,12 @@ function stripPlotArmorBlurShell(container) {
   container.classList.remove(BLUR_CLASS);
   container.removeAttribute("data-plot-armor-blurred");
 
-  const overlay = blurSurface.querySelector(`:scope > .${OVERLAY_CLASS}`);
-  if (overlay) overlay.remove();
+  blurSurface.querySelector(`:scope > .${OVERLAY_CLASS}`)?.remove();
   blurSurface.querySelector(":scope > .plot-armor-x-veil")?.remove();
   blurSurface.querySelector(":scope > .plot-armor-intercept")?.remove();
 
+  // Unwrap blurred content back into the blur surface.
+  // No-op when the host-blur path was used (e.g. X) since there is no wrapper.
   const wrapper = blurSurface.querySelector(":scope > .plot-armor-blur-wrapper");
   if (wrapper) {
     while (wrapper.firstChild) blurSurface.insertBefore(wrapper.firstChild, wrapper);
@@ -713,6 +703,21 @@ function appendInlineReportButton(target, reportBtn) {
     return;
   }
   target.appendChild(reportBtn);
+}
+
+/**
+ * Inject at the end of the last text-bearing child so the button flows
+ * naturally after the last word without overlapping anything.
+ */
+function appendReportButtonAfterContent(container, reportBtn) {
+  const lastTextChild = Array.from(container.childNodes)
+    .reverse()
+    .find((n) => n.nodeType === Node.ELEMENT_NODE || (n.nodeType === Node.TEXT_NODE && n.textContent.trim()));
+  if (lastTextChild && lastTextChild.nodeType === Node.ELEMENT_NODE) {
+    lastTextChild.appendChild(reportBtn);
+  } else {
+    container.appendChild(reportBtn);
+  }
 }
 
 const PLOT_ARMOR_SHADOW_STYLE_ID = "plot-armor-shadow-style";
@@ -890,27 +895,23 @@ function scheduleRedditReportButtonPlacement(container, reportBtn, fallback) {
   let intervalId = null;
   let timeoutId = null;
 
-  const session = {
-    cancel() {
-      if (settled) return;
-      settled = true;
-      if (observer) observer.disconnect();
-      if (intervalId) clearInterval(intervalId);
-      if (timeoutId) clearTimeout(timeoutId);
-      if (pendingRedditReportSessions.get(container) === session) {
-        pendingRedditReportSessions.delete(container);
-      }
-    },
-  };
-  pendingRedditReportSessions.set(container, session);
-
-  const finish = (useFallback) => {
-    if (settled) return;
+  /** Returns false when the session was already settled. */
+  const settle = () => {
+    if (settled) return false;
     settled = true;
     if (observer) observer.disconnect();
     if (intervalId) clearInterval(intervalId);
     if (timeoutId) clearTimeout(timeoutId);
-    pendingRedditReportSessions.delete(container);
+    if (pendingRedditReportSessions.get(container) === session) {
+      pendingRedditReportSessions.delete(container);
+    }
+    return true;
+  };
+  const session = { cancel: settle };
+  pendingRedditReportSessions.set(container, session);
+
+  const finish = (useFallback) => {
+    if (!settle()) return;
     if (useFallback && !reportBtn.isConnected) fallback();
   };
 
@@ -944,17 +945,9 @@ function appendRedditReportButtonFallback(container, reportBtn, onRedditComment,
     appendInlineReportButton(findRedditCommentBody(container) || blurSurface, reportBtn);
     return;
   }
-  const lastTextChild = Array.from(container.childNodes)
-    .reverse()
-    .find((n) => n.nodeType === Node.ELEMENT_NODE || (n.nodeType === Node.TEXT_NODE && n.textContent.trim()));
-  if (lastTextChild && lastTextChild.nodeType === Node.ELEMENT_NODE) {
-    lastTextChild.appendChild(reportBtn);
-  } else {
-    container.appendChild(reportBtn);
-  }
+  appendReportButtonAfterContent(container, reportBtn);
 }
 
-/** Place host report chip just left of X's Grok control (avoids overlap with Grok + overflow). */
 function dismissReportButton(reportBtn, holdMs = 1000) {
   setTimeout(() => {
     if (!reportBtn.isConnected) return;
@@ -971,6 +964,7 @@ function finishReportButtonFeedback(reportBtn, reportText, label, isError = fals
   dismissReportButton(reportBtn, isError ? 1600 : 1100);
 }
 
+/** Place host report chip just left of X's Grok control (avoids overlap with Grok + overflow). */
 function schedulePositionXReportButton(container, reportBtn) {
   const gapPx = 10;
   const fallbackRightPx = 88;
@@ -1012,6 +1006,11 @@ function parseRedditThingIdFromTracking(el) {
   return null;
 }
 
+function redditPermalinkPath(permalink) {
+  const path = permalink.startsWith("http") ? new URL(permalink, location.origin).pathname : permalink;
+  return path.split("?")[0];
+}
+
 function getRedditRevealKey(container) {
   if (!isRedditHost() || !(container instanceof Element)) return null;
   const logical = resolvePlotArmorContainer(container);
@@ -1039,10 +1038,7 @@ function getRedditRevealKey(container) {
   if (/^t[13]_/.test(id)) return id;
 
   const permalinkAttr = post?.getAttribute("permalink") || logical.getAttribute("permalink");
-  if (permalinkAttr && permalinkAttr.includes("/comments/")) {
-    const path = permalinkAttr.startsWith("http") ? new URL(permalinkAttr, location.origin).pathname : permalinkAttr;
-    return path.split("?")[0];
-  }
+  if (permalinkAttr && permalinkAttr.includes("/comments/")) return redditPermalinkPath(permalinkAttr);
 
   const trackingRoot = post || logical;
   const trackingId =
@@ -1052,10 +1048,7 @@ function getRedditRevealKey(container) {
 
   if (logical.matches("shreddit-post, shreddit-comment")) {
     const permalink = logical.querySelector('a[href*="/comments/"]')?.getAttribute("href");
-    if (permalink) {
-      const path = permalink.startsWith("http") ? new URL(permalink, location.origin).pathname : permalink;
-      return path.split("?")[0];
-    }
+    if (permalink) return redditPermalinkPath(permalink);
   }
 
   const text = extractContainerText(logical).slice(0, 140);
@@ -1085,14 +1078,15 @@ function isStaleEvaluation(container, generation) {
 
 function removePlotArmorReportButtonsInScope(container) {
   const logical = resolvePlotArmorContainer(container);
-  const key = getRedditRevealKey(logical);
 
   const purgeRoot = (root) => {
     if (!root || typeof root.querySelectorAll !== "function") return;
     root.querySelectorAll(".plot-armor-report-btn").forEach((btn) => btn.remove());
   };
 
+  // Purge the container first so a text-fallback key never includes a button label.
   purgeRoot(logical);
+  const key = getRedditRevealKey(logical);
   const post = logical.closest("shreddit-post");
   purgeRoot(post);
   purgeRoot(post?.shadowRoot);
@@ -1160,7 +1154,6 @@ function attachAtomicReveal(node, container) {
   const handler = (event) => {
     event.preventDefault();
     event.stopImmediatePropagation();
-    event.stopPropagation();
     // Before DOM peel / async SEMANTIC_CHECK resolves: blocks in-flight blur (Reddit snap-back).
     commitPlotArmorUserReveal(container);
     revealContainer(container);
@@ -1207,16 +1200,12 @@ function revealContainer(container, options = {}) {
   // Generic hosts can stack two+ blurred nodes inside one card.
   // For Reddit comments, keep reveal local to the clicked comment.
   if (logicalContainer instanceof Element && !isRedditCommentContainer(logicalContainer)) {
-    let nested = Array.from(logicalContainer.querySelectorAll(`:scope .${BLUR_CLASS}`)).filter(
-      (el) => el !== logicalContainer
-    );
+    const nestedBlurred = () => Array.from(logicalContainer.querySelectorAll(`:scope .${BLUR_CLASS}`));
+    let nested = nestedBlurred();
     while (nested.length) {
       nested.sort((a, b) => domDepth(b) - domDepth(a));
-      const deepest = nested[0];
-      revealContainer(deepest, { skipReport: true });
-      nested = Array.from(logicalContainer.querySelectorAll(`:scope .${BLUR_CLASS}`)).filter(
-        (el) => el !== logicalContainer
-      );
+      revealContainer(nested[0], { skipReport: true });
+      nested = nestedBlurred();
     }
   }
 
@@ -1226,43 +1215,21 @@ function revealContainer(container, options = {}) {
   const confidence = logicalContainer.dataset.paConfidence || null;
   const source = logicalContainer.dataset.paSource || "";
 
-  blurSurface.classList.remove(BLUR_CLASS);
-  blurSurface.removeAttribute("data-plot-armor-blurred");
-  logicalContainer.classList.remove(BLUR_CLASS);
-  logicalContainer.removeAttribute("data-plot-armor-blurred");
+  stripPlotArmorBlurShell(logicalContainer);
   delete logicalContainer.dataset.paShow;
   delete logicalContainer.dataset.paReason;
   delete logicalContainer.dataset.paConfidence;
   delete logicalContainer.dataset.paSource;
   blurSurface.style.position = "";
   logicalContainer.style.position = "";
-
-  const overlay = blurSurface.querySelector(`:scope > .${OVERLAY_CLASS}`);
-  if (overlay) overlay.remove();
-  const veil = blurSurface.querySelector(":scope > .plot-armor-x-veil");
-  if (veil) veil.remove();
-  const intercept = blurSurface.querySelector(":scope > .plot-armor-intercept");
-  if (intercept) intercept.remove();
-  logicalContainer.querySelectorAll(".plot-armor-report-btn").forEach((btn) => btn.remove());
   removePlotArmorReportButtonsInScope(logicalContainer);
-
-  // Unwrap blurred content wrapper back into the blur surface.
-  // No-op when the host-blur path was used (e.g. X) since there is no wrapper.
-  const wrapper = blurSurface.querySelector(":scope > .plot-armor-blur-wrapper");
-  if (wrapper) {
-    while (wrapper.firstChild) blurSurface.insertBefore(wrapper.firstChild, wrapper);
-    wrapper.remove();
-  }
 
   syncRedditFeedWrapperState(logicalContainer);
 
-  if (skipReport) {
-    return;
-  }
+  if (skipReport) return;
 
   // Show the report button AFTER reveal so the user can read the content first.
   const onX = isXHost();
-  const onRedditComment = isRedditHost() && isRedditCommentContainer(logicalContainer);
   const reportBtn = document.createElement("button");
   reportBtn.className = onX ? "plot-armor-report-btn plot-armor-report-btn--host" : "plot-armor-report-btn";
   reportBtn.title = "Report this as a false positive";
@@ -1277,14 +1244,14 @@ function revealContainer(container, options = {}) {
   reportText.textContent = "not a spoiler?";
   reportBtn.appendChild(reportText);
 
-  let autoRemoveTimer = setTimeout(() => reportBtn.remove(), 10000);
+  const autoRemoveTimer = setTimeout(() => reportBtn.remove(), 10000);
+  const showSendFailure = () => finishReportButtonFeedback(reportBtn, reportText, "couldn't send", true);
 
   reportBtn.addEventListener(
     "click",
     (event) => {
       event.preventDefault();
       event.stopImmediatePropagation();
-      event.stopPropagation();
       clearTimeout(autoRemoveTimer);
       reportBtn.classList.add("reporting");
       reportText.textContent = "sending…";
@@ -1298,47 +1265,30 @@ function revealContainer(container, options = {}) {
         url: location.href,
       })
         .then((response) => {
-          if (!response?.ok) {
-            finishReportButtonFeedback(reportBtn, reportText, "couldn't send", true);
-            return;
-          }
-          const data = response.data || {};
+          const data = response?.ok ? response.data || {} : {};
           if (data.ingested) finishReportButtonFeedback(reportBtn, reportText, "thanks!");
           else if (data.savedLocal) finishReportButtonFeedback(reportBtn, reportText, "logged");
-          else finishReportButtonFeedback(reportBtn, reportText, "couldn't send", true);
+          else showSendFailure();
         })
-        .catch(() => {
-          finishReportButtonFeedback(reportBtn, reportText, "couldn't send", true);
-        });
+        .catch(showSendFailure);
     },
     { capture: true }
   );
 
   if (onX) {
-    // Anchor in the top-right corner of the article. Container already has
-    // `position: relative` set by ensureContainerPosition while blurred, but
-    // revealContainer cleared inline `position`, so reapply briefly.
-    if (getComputedStyle(logicalContainer).position === "static") {
-      logicalContainer.style.position = "relative";
-    }
+    // Anchor in the top-right corner of the article. The inline `position` set
+    // while blurred was just cleared above, so reapply it for the chip.
+    ensureContainerPosition(logicalContainer);
     logicalContainer.appendChild(reportBtn);
     schedulePositionXReportButton(logicalContainer, reportBtn);
   } else if (isRedditHost()) {
     // Prefer the post/comment action row beside Share; fall back to inline copy.
+    const onRedditComment = isRedditCommentContainer(logicalContainer);
     scheduleRedditReportButtonPlacement(logicalContainer, reportBtn, () => {
       appendRedditReportButtonFallback(logicalContainer, reportBtn, onRedditComment, blurSurface);
     });
   } else {
-    // Inject inline at the end of the last text-bearing child so the button
-    // flows naturally after the last word without overlapping anything.
-    const lastTextChild = Array.from(logicalContainer.childNodes)
-      .reverse()
-      .find((n) => n.nodeType === Node.ELEMENT_NODE || (n.nodeType === Node.TEXT_NODE && n.textContent.trim()));
-    if (lastTextChild && lastTextChild.nodeType === Node.ELEMENT_NODE) {
-      lastTextChild.appendChild(reportBtn);
-    } else {
-      logicalContainer.appendChild(reportBtn);
-    }
+    appendReportButtonAfterContent(logicalContainer, reportBtn);
   }
 }
 
@@ -1347,16 +1297,14 @@ function blurContainer(container, meta = {}) {
   const blurSurface = getPlotArmorBlurSurface(logical);
   if (blurSurface.classList.contains(BLUR_CLASS) || logical.classList.contains(BLUR_CLASS)) return;
   if (wasPlotArmorUserRevealed(logical)) {
-    debugLog("skip blur: user already revealed this block", {});
+    debugLog("skip blur: user already revealed this block");
     return;
   }
   ensureContainerPosition(blurSurface);
 
-  const useDirectBlur = isXHost();
   const redditCommentBodyOnly = blurSurface !== logical;
-  let blurWrapper = null;
 
-  if (useDirectBlur) {
+  if (isXHost()) {
     // X tweets are flex containers; wrapping their children collapses the
     // flex line. A full-area veil (backdrop + tint) hides media reliably;
     // filter on <article> often misses <video> / compositor quirks.
@@ -1370,7 +1318,7 @@ function blurContainer(container, meta = {}) {
     logical.appendChild(intercept);
   } else if (redditCommentBodyOnly) {
     // Reddit shreddit-comment: blur only slot="comment" copy, not meta/actions/replies.
-    blurWrapper = document.createElement("div");
+    const blurWrapper = document.createElement("div");
     blurWrapper.className = "plot-armor-blur-wrapper";
     Array.from(blurSurface.childNodes).forEach((node) => blurWrapper.appendChild(node));
     attachAtomicReveal(blurWrapper, logical);
@@ -1380,19 +1328,15 @@ function blurContainer(container, meta = {}) {
     // the blur filter covers everything, not just element children.
     // On Reddit posts, nested comment containers must stay outside the wrapper so
     // each reply is evaluated and revealed independently.
-    blurWrapper = document.createElement("div");
+    const blurWrapper = document.createElement("div");
     blurWrapper.className = "plot-armor-blur-wrapper";
 
     const isReddit = isRedditHost();
-    const childSnapshot = Array.from(logical.childNodes);
     const skippedChildren = [];
 
-    childSnapshot.forEach((node) => {
+    Array.from(logical.childNodes).forEach((node) => {
       const isNestedComment =
-        isReddit &&
-        node.nodeType === Node.ELEMENT_NODE &&
-        node.matches &&
-        node.matches(REDDIT_COMMENT_SELECTOR);
+        isReddit && node.nodeType === Node.ELEMENT_NODE && node.matches(REDDIT_COMMENT_SELECTOR);
       if (isNestedComment) {
         skippedChildren.push(node);
       } else {
@@ -1440,14 +1384,11 @@ function blurContainer(container, meta = {}) {
   overlay.style.top = "50%";
   overlay.style.left = "50%";
 
-  debugLog("Blur applied", {
-    tag: logical.tagName,
-    className: logical.className,
-    textLength: extractContainerText(logical).length,
-  });
+  const textLength = extractContainerText(logical).length;
+  debugLog("Blur applied", { tag: logical.tagName, className: logical.className, textLength });
   void sendExtensionMessage({
     type: "BLUR_APPLIED",
-    textLength: extractContainerText(logical).length,
+    textLength,
     tagName: logical.tagName,
     className: logical.className,
     href: location.href,
@@ -1459,27 +1400,25 @@ function extractXAttributionText(article) {
   const seen = new Set();
   const out = [];
   const push = (raw) => {
-    const t = String(raw || "").replace(/\s+/g, " ").trim();
+    const t = collapseWhitespace(raw);
     if (t.length < 6 || t.length > 200 || seen.has(t)) return;
     seen.add(t);
     out.push(t);
+  };
+  const pushFromLines = (root) => {
+    root.querySelectorAll('span[dir="auto"], div[dir="auto"]').forEach((el) => {
+      const t = collapseWhitespace(el.textContent);
+      if (/^from\s+/i.test(t)) push(t);
+    });
   };
 
   article.querySelectorAll('[data-testid="socialContext"]').forEach((n) => push(n.textContent));
 
   const video = article.querySelector('[data-testid="videoComponent"]');
   if (video) {
-    video.querySelectorAll('span[dir="auto"], div[dir="auto"]').forEach((el) => {
-      const t = (el.textContent || "").replace(/\s+/g, " ").trim();
-      if (/^from\s+/i.test(t)) push(t);
-    });
+    pushFromLines(video);
     const parent = video.parentElement;
-    if (parent && parent !== article) {
-      parent.querySelectorAll('span[dir="auto"], div[dir="auto"]').forEach((el) => {
-        const t = (el.textContent || "").replace(/\s+/g, " ").trim();
-        if (/^from\s+/i.test(t)) push(t);
-      });
-    }
+    if (parent && parent !== article) pushFromLines(parent);
   }
 
   return out.join(" ");
@@ -1490,44 +1429,41 @@ function extractXQuotedTweetText(article) {
   const seen = new Set();
   const out = [];
   const push = (raw) => {
-    const t = String(raw || "").replace(/\s+/g, " ").trim();
+    const t = collapseWhitespace(raw);
     if (t.length < 10 || t.length > 700 || seen.has(t)) return;
     seen.add(t);
     out.push(t);
   };
 
-  article.querySelectorAll('[data-testid="card.wrapper"] [data-testid="tweetText"]').forEach((n) => push(n.textContent));
-  article.querySelectorAll('[data-testid="card.wrapper"] blockquote, [data-testid="card.wrapper"] [role="blockquote"]').forEach((n) =>
-    push(n.textContent)
-  );
-  article.querySelectorAll('[data-testid="card.wrapper"] [lang], [data-testid="card.wrapper"] [dir="auto"]').forEach((n) =>
-    push(n.textContent)
-  );
+  // Grouped so matches keep their priority order: tweet text, then blockquotes, then loose copy.
+  const card = '[data-testid="card.wrapper"]';
+  [
+    `${card} [data-testid="tweetText"]`,
+    `${card} blockquote, ${card} [role="blockquote"]`,
+    `${card} [lang], ${card} [dir="auto"]`,
+  ].forEach((selector) => {
+    article.querySelectorAll(selector).forEach((n) => push(n.textContent));
+  });
 
   return out.join(" ");
 }
 
 function extractContainerText(container) {
-  const host = location.hostname.toLowerCase();
-  if (!host.includes("reddit.com")) {
-    let text = (container.innerText || "").replace(/\s+/g, " ").trim();
+  if (!isRedditHost()) {
+    let text = collapseWhitespace(container.innerText);
     if (isXHost()) {
       const extra = extractXAttributionText(container);
-      if (extra) text = `${text} ${extra}`.replace(/\s+/g, " ").trim();
+      if (extra) text = collapseWhitespace(`${text} ${extra}`);
       const quote = extractXQuotedTweetText(container);
-      if (quote) text = `${text} ${quote}`.replace(/\s+/g, " ").trim();
+      if (quote) text = collapseWhitespace(`${text} ${quote}`);
     }
     return text;
   }
 
+  // Nested replies are evaluated on their own; keep them out of the parent's text.
   const clone = container.cloneNode(true);
-  const nestedComments = clone.querySelectorAll(REDDIT_COMMENT_SELECTOR);
-  nestedComments.forEach((node) => {
-    if (node === clone) return;
-    node.remove();
-  });
-
-  return (clone.innerText || "").replace(/\s+/g, " ").trim();
+  clone.querySelectorAll(REDDIT_COMMENT_SELECTOR).forEach((node) => node.remove());
+  return collapseWhitespace(clone.innerText);
 }
 
 function debugLog(message, payload) {
@@ -1536,7 +1472,7 @@ function debugLog(message, payload) {
 }
 
 function normalizeHeadingText(value) {
-  return String(value || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  return collapseWhitespace(value).slice(0, 80);
 }
 
 function getPrecedingContext(container) {
@@ -1544,9 +1480,9 @@ function getPrecedingContext(container) {
   while (sibling) {
     // Stop at headings or non-text structural elements — they don't give pronoun context.
     if (/^(H[1-6]|TABLE|FIGURE|FIGCAPTION|NAV|ASIDE|UL|OL)$/.test(sibling.tagName)) break;
-    if (sibling.closest(FALLBACK_EXCLUDE_SELECTOR)) break;
+    if (sibling.closest(EXCLUDE_SELECTOR)) break;
 
-    const text = (sibling.innerText || "").replace(/\s+/g, " ").trim();
+    const text = collapseWhitespace(sibling.innerText);
     if (text.length >= 20) {
       // Take the last 2 sentences, capped at 250 chars — enough for pronoun resolution.
       const sentences = text.split(/(?<=[.!?])\s+/);
@@ -1599,11 +1535,7 @@ async function evaluateContainer(container) {
   const evalGeneration = evaluationGeneration.get(logical) || 0;
 
   const textToAnalyze = extractContainerText(logical);
-  const isRedditComment =
-    location.hostname.toLowerCase().includes("reddit.com") &&
-    (logical.matches("shreddit-comment, [data-testid='comment'], [data-test-id='comment']") ||
-      String(logical.getAttribute("thingid") || "").startsWith("t1_") ||
-      String(logical.id || "").startsWith("comment-thing-"));
+  const isRedditComment = isRedditHost() && isRedditCommentContainer(logical);
   const minLengthForContainer = isRedditComment ? 20 : MIN_TEXT_LENGTH;
 
   if (!textToAnalyze || textToAnalyze.length < minLengthForContainer) {
@@ -1611,11 +1543,10 @@ async function evaluateContainer(container) {
     // processed and skip blur forever. Retry a few times before giving up (TC#X-hydrate).
     if (isXHost()) {
       const attempts = Number(logical.dataset.paTextHydrationAttempts || "0");
-      const tooShort = !textToAnalyze || textToAnalyze.length < minLengthForContainer;
       const allowRetry =
         !textToAnalyze ||
         (textToAnalyze.length >= 5 && textToAnalyze.length < MIN_TEXT_LENGTH);
-      if (attempts < 3 && tooShort && allowRetry) {
+      if (attempts < 3 && allowRetry) {
         logical.dataset.paTextHydrationAttempts = String(attempts + 1);
         const delay = textToAnalyze ? 320 + attempts * 500 : 180 + attempts * 280;
         setTimeout(() => {
@@ -1646,16 +1577,16 @@ async function evaluateContainer(container) {
       containerTag: logical.tagName,
     });
     if (response == null) {
-      debugLog("SEMANTIC_CHECK skipped: extension runtime unavailable", {});
+      debugLog("SEMANTIC_CHECK skipped: extension runtime unavailable");
     } else {
       debugLog("Semantic check response", response?.data || response);
     }
 
     if (isStaleEvaluation(logical, evalGeneration)) {
-      debugLog("skip blur: stale evaluation after reveal", {});
+      debugLog("skip blur: stale evaluation after reveal");
     } else if (response?.ok && response.data?.isSpoiler) {
       if (wasPlotArmorUserRevealed(logical)) {
-        debugLog("skip blur after reveal: in-flight check resolved late", {});
+        debugLog("skip blur after reveal: in-flight check resolved late");
       } else {
         blurContainer(logical, {
           matchedShow: response.data?.matchedShow || "",
@@ -1670,7 +1601,7 @@ async function evaluateContainer(container) {
     if (isContextInvalidated(error)) {
       shutdownObservers();
     } else if (MESSAGE_CHANNEL_CLOSED_RE.test(String(error?.message || error))) {
-      debugLog("SEMANTIC_CHECK failed: background did not respond in time (service worker may have slept)", {});
+      debugLog("SEMANTIC_CHECK failed: background did not respond in time (service worker may have slept)");
     } else {
       console.error("Plot Armor semantic request failed", error);
     }
@@ -1776,7 +1707,7 @@ function observeContainer(container) {
 
 function shouldSkipContainer(container) {
   if (!(container instanceof Element)) return true;
-  if (container.closest(FALLBACK_EXCLUDE_SELECTOR)) return true;
+  if (container.closest(EXCLUDE_SELECTOR)) return true;
 
   const className = (container.className || "").toString().toLowerCase();
   const id = (container.id || "").toLowerCase();
@@ -1791,7 +1722,7 @@ function shouldSkipContainer(container) {
     return true;
   }
 
-  if (location.hostname.toLowerCase().includes("reddit.com")) {
+  if (isRedditHost()) {
     // Feed layout: <article data-post-id> wraps <shreddit-post>. Only observe the post.
     if (container.matches("article") && container.querySelector("shreddit-post")) {
       return true;
@@ -1800,21 +1731,16 @@ function shouldSkipContainer(container) {
     // (or legacy article[data-testid=post-container]) and also exposes inner
     // <article> / div[data-click-id=body] that match the same candidate list.
     // We only want the outer post root observed; inner shells share the same text.
-    const shredditPost = container.closest("shreddit-post");
-    if (shredditPost && container !== shredditPost && !isRedditCommentContainer(container)) {
-      if (
-        container.matches("article") ||
-        container.matches('article[data-testid="post-container"]') ||
-        container.matches('div[data-click-id="body"]')
-      ) {
-        return true;
-      }
-    }
-    const legacyPost = container.closest('article[data-testid="post-container"]');
-    if (legacyPost && container !== legacyPost && !isRedditCommentContainer(container)) {
-      if (container.matches("article") || container.matches('div[data-click-id="body"]')) {
-        return true;
-      }
+    const insidePostRoot = ["shreddit-post", 'article[data-testid="post-container"]'].some((rootSelector) => {
+      const postRoot = container.closest(rootSelector);
+      return postRoot && postRoot !== container;
+    });
+    if (
+      insidePostRoot &&
+      !isRedditCommentContainer(container) &&
+      container.matches('article, div[data-click-id="body"]')
+    ) {
+      return true;
     }
 
     const ownText = extractContainerText(container);
@@ -1833,18 +1759,6 @@ function discoverContainers(root = document) {
     observeContainer(root);
   }
   root.querySelectorAll(candidateSelector).forEach(observeContainer);
-
-  // Fallback path for pages that don't expose social-specific wrappers.
-  if (root === document && location.hostname.toLowerCase().includes("wikipedia.org")) {
-    const fallbackNodes = Array.from(document.querySelectorAll(FALLBACK_SELECTOR)).filter(
-      (node) => !node.closest(FALLBACK_EXCLUDE_SELECTOR)
-    );
-    fallbackNodes.forEach(observeContainer);
-    debugLog("Discovered containers", {
-      observed: observedContainers ? "tracked" : "n/a",
-      fallbackCount: fallbackNodes.length,
-    });
-  }
 }
 
 function isContextInvalidated(error) {
@@ -1928,7 +1842,11 @@ function setupSpaNavigationListener() {
     if (typeof orig !== "function" || orig.__plotArmorWrapped) return;
     const wrapped = function (...args) {
       const result = orig.apply(this, args);
-      try { onUrlChange(); } catch (_) {}
+      try {
+        onUrlChange();
+      } catch (_) {
+        /* never break the host's navigation */
+      }
       return result;
     };
     wrapped.__plotArmorWrapped = true;
@@ -1964,9 +1882,8 @@ let plotArmorBooted = false;
 function bootPlotArmor() {
   if (plotArmorBooted) return;
   if (!shouldActivatePlotArmor()) return;
-  if (typeof document === "undefined" || !document.documentElement) return;
-  const ct = document.contentType || "";
-  if (/^image\//i.test(ct)) return;
+  if (!document.documentElement) return;
+  if (/^image\//i.test(document.contentType || "")) return;
 
   injectStyles();
 
@@ -1983,9 +1900,11 @@ function bootPlotArmor() {
     debugLog("Semantic scanner initialized");
   };
 
-  if (document.body) run();
-  else if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", run, { once: true });
-  else run();
+  if (!document.body && document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", run, { once: true });
+  } else {
+    run();
+  }
 }
 
 bootPlotArmor();
