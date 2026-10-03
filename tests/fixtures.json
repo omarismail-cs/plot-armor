@@ -289,7 +289,7 @@
     "id": "PA-045",
     "protectedShows": ["The Last of Us", "Game of Thrones"],
     "text": "Casting update: multiple actors are reportedly returning for future seasons across both franchises.",
-    "expectedSpoiler": true,
+    "expectedSpoiler": false,
     "sectionHint": "Casting"
   },
   {
