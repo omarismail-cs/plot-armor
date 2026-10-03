@@ -51,6 +51,21 @@ Legacy: copy [`.env.example`](.env.example) → `.env` (gitignored) for OpenAI, 
 2. Toggle shields per title, or use **pause all** / **enable all**.
 3. Browse as usual — Reddit, Wikipedia, X, etc. Blurred blocks can be revealed per click. Use **not a spoiler?** on a revealed block, or **Options** → false positives, to report mistakes.
 
+<div align="center">
+  <img src="./docs/popup.png" width="300" alt="Popup with three shielded titles, one paused" />
+  <img src="./docs/popup-search.png" width="300" alt="Popup showing TMDB search suggestions" />
+  <br />
+  <sub>Shields list with one title paused, and TMDB suggestions while searching.</sub>
+</div>
+
+The options page also shows detection metrics (how many checks were resolved locally, from cache, or by the LLM) and the false-positive reports you have sent:
+
+<div align="center">
+  <img src="./docs/options-metrics-reports.png" width="450" alt="Options page detection metrics and false positive reports" />
+  <br />
+  <sub>Detection metrics and false-positive reports (sample data).</sub>
+</div>
+
 ## Docs
 
 - [Developer guide](docs/DEVELOPER.md) — architecture, detection pipeline, debugging, fixture tests
