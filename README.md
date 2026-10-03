@@ -58,12 +58,12 @@ Legacy: copy [`.env.example`](.env.example) → `.env` (gitignored) for OpenAI, 
   <sub>Shields list with one title paused, and TMDB suggestions while searching.</sub>
 </div>
 
-The options page also shows detection metrics (how many checks were resolved locally, from cache, or by the LLM) and the false-positive reports you have sent:
+The options page also shows detection metrics: how many checks were resolved locally, from cache, or by the LLM.
 
 <div align="center">
-  <img src="./docs/options-metrics-reports.png" width="450" alt="Options page detection metrics and false positive reports" />
+  <img src="./docs/options-metrics.png" width="450" alt="Options page detection metrics panel" />
   <br />
-  <sub>Detection metrics and false-positive reports (sample data).</sub>
+  <sub>Detection metrics (sample numbers).</sub>
 </div>
 
 ## Docs
