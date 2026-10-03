@@ -21,12 +21,14 @@
  * Note: harness uses containerTag FIXTURE so the service worker always escalates to
  * the LLM when Tier 1 has no stored graph — re-paste this file after bumping DETECTOR_VERSION.
  * Fixture cases pass protectedShows in-memory (no per-case chrome.storage.sync writes).
+ * Cases that carry their own `showContexts` are skipped here: seeding them would overwrite
+ * your real stored story graphs. Run those with `node tests/run-fixtures-cli.js`.
  */
 async function runPlotArmorFixtures(options = {}) {
   const { limit = null, ids = null, clearEvalCacheEachCase = false } = options;
 
   const fixturesUrl = chrome.runtime.getURL("tests/fixtures.json");
-  const fixtures = await fetch(fixturesUrl).then((r) => r.json());
+  const fixtures = (await fetch(fixturesUrl).then((r) => r.json())).filter((f) => !f.showContexts);
   const selected = Array.isArray(ids) && ids.length
     ? fixtures.filter((f) => ids.includes(f.id))
     : fixtures.slice(0, Number.isFinite(limit) && limit > 0 ? limit : fixtures.length);

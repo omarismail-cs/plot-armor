@@ -4,7 +4,7 @@ const LOG_PREFIX = "[Plot Armor background]";
 const DEBUG = false;
 const SPOILER_CONFIDENCE_THRESHOLD = 0.58;
 const MIN_CONFIDENCE_FLOOR = 0.4;
-const DETECTOR_VERSION = "v15.13";
+const DETECTOR_VERSION = "v15.15";
 
 // --- False-positive feedback → Supabase ingest (URL + secret from gitignored .env only) ---
 const FALSE_POSITIVE_INGEST_URL_KEY = "FALSE_POSITIVE_INGEST_URL";
@@ -84,6 +84,11 @@ function releaseServiceWorkerKeepAlive() {
   clearInterval(swKeepAliveTimer);
   swKeepAliveTimer = null;
   void flushLocalPersistedState(true);
+}
+
+/** "kills it in every scene" / "killing it" — praise, not a death. Removed before cue checks. */
+function stripFigurativeKillIt(text) {
+  return String(text || "").replace(/\bkill(?:s|ed|ing)?\s+it\b/gi, " ");
 }
 
 /** "killed my confidence" etc. — not character death. */
@@ -339,7 +344,7 @@ function isCelebrityExposeTabloidContext(text) {
 }
 
 function hasMajorSpoilerCue(text) {
-  const t = String(text || "");
+  const t = stripFigurativeKillIt(text);
   if (isSportsCommentaryContext(t)) return false;
   if (isGamingMmoContext(t) && isColloquialInterpersonalViolence(t)) return false;
   if (isGamingMmoContext(t) && /\bfight(?:s|ing)?\b/i.test(t) && !/\b(dies|death of|killed off|murdered)\b/i.test(t)) {
@@ -366,7 +371,7 @@ function hasMajorSpoilerCue(text) {
 }
 
 function hasDeathCueForSignals(text) {
-  const t = String(text || "");
+  const t = stripFigurativeKillIt(text);
   if (!DEATH_CUE_REGEX.test(t)) return false;
   if (isFigurativeKilledContext(t)) return false;
   if (isNonViolentShotContext(t)) return false;
@@ -1483,6 +1488,106 @@ async function handleShowRemoved(showName) {
   return { showName };
 }
 
+// "X is killed by Y" / "X dies" — the victim is everything before the first of these.
+const DEATH_SUBJECT_END_REGEX =
+  /\s+(?:is|was|are|were|gets|got|dies|died|sacrifices|sacrificed|commits|committed|succumbs|succumbed|falls|fell|perishes|perished|drowns|drowned|bleeds|bled|has|had)\b/i;
+// "Y kills X in the church" — the victim follows the verb.
+const ACTIVE_KILL_VERB_REGEX =
+  /\s+(?:kills|killed|murders|murdered|executes|executed|shoots|shot|stabs|stabbed|beheads|beheaded|poisons|poisoned|strangles|strangled|assassinates|assassinated|slays|slew)\s+/i;
+const DEATH_OBJECT_END_REGEX = /[,.;]|\s+(?:in|on|at|with|by|after|during|inside|outside|while|to|before|as)\b/i;
+
+/** Victim name(s) from one `character_deaths` sentence; empty when the shape is unclear. */
+function extractDeathVictimNames(sentence) {
+  const s = String(sentence || "").trim();
+  const passive = DEATH_SUBJECT_END_REGEX.exec(s);
+  const active = ACTIVE_KILL_VERB_REGEX.exec(s);
+
+  let segment = "";
+  if (active && (!passive || active.index < passive.index)) {
+    segment = s.slice(active.index + active[0].length).split(DEATH_OBJECT_END_REGEX)[0];
+  } else if (passive) {
+    segment = s.slice(0, passive.index);
+  }
+
+  return segment
+    .split(/\s*(?:[,&()]|\band\b)\s*/i)
+    .map((part) => part.replace(/["“”]/g, "").replace(/^the\s+/i, "").trim())
+    .filter((part) => {
+      // Names only: skip lowercase fragments and vague subjects like "A major character".
+      if (!/^[A-Z]/.test(part) || /^(?:an?|another|one|someone|several|many|most|all|both)\s/i.test(part)) {
+        return false;
+      }
+      const words = normalizeForMatch(part).split(" ");
+      if (words.length > 5) return false;
+      // A lone short or generic word ("Ray", "Father") matches far too much unrelated text.
+      return words.length > 1 || (words[0].length >= 5 && !TIER1_TOKEN_BLOCKLIST.has(words[0]));
+    });
+}
+
+/**
+ * Characters who die, as one list of normalized aliases per victim.
+ * Derived from the story graph's `character_deaths` sentences, so shows added
+ * before this existed work without being re-added.
+ */
+function getDeathVictims(showContext) {
+  if (!showContext || typeof showContext !== "object") return [];
+  const padded = (value) => ` ${value} `;
+  const knownNames = normalizeList([
+    ...normalizeList(showContext.key_characters),
+    ...normalizeList(showContext.tmdb_character_names),
+  ])
+    .map(normalizeForMatch)
+    .filter((name) => name.includes(" "));
+
+  const victims = normalizeList(showContext.character_deaths)
+    .flatMap(extractDeathVictimNames)
+    .map((name) => {
+      const victim = normalizeForMatch(name);
+      // "Father Paul Lantom" in the graph should also hit on the cast list's "Paul Lantom".
+      const aliases = knownNames.filter(
+        (known) => padded(victim).includes(padded(known)) || padded(known).includes(padded(victim))
+      );
+      return [...new Set([victim, ...aliases])];
+    });
+
+  // Older stored graphs may carry an explicit list.
+  const legacy = normalizeList(showContext.major_death_names).map((name) => [normalizeForMatch(name)]);
+  return [...victims, ...legacy].filter((aliases) => aliases[0]);
+}
+
+const EXPLICIT_DEATH_HEDGE_REGEX = /\b(?:not|never|almost|nearly|isn|wasn|doesn|didn|if|whether|maybe|might|could)\b/;
+
+/**
+ * A known victim stated to die in so many words ("Ray Nadeem is executed",
+ * "the death of Ben Urich"). Unambiguous, so it can hard-block without the LLM.
+ * Looser death wording ("kills it", "shot", a death word elsewhere in the post)
+ * is left to the semantic judge.
+ */
+function hasExplicitNamedDeath(text, victims) {
+  const padded = ` ${normalizeForMatch(text)} `;
+  return victims.some((aliases) =>
+    aliases.some((name) => {
+      // Aliases are already normalized to [a-z0-9_ ], so they are regex-safe.
+      const patterns = [
+        new RegExp(
+          ` ${name} (?:\\w+ ){0,3}(?:is|was|gets|got|being|been) (?:\\w+ ){0,2}(?:executed|killed|murdered|slain|assassinated|beheaded) `
+        ),
+        new RegExp(` ${name} (?:\\w+ ){0,2}(?:dies|died) `),
+        new RegExp(` (?:kills|killed|murders|murdered|executes|executed|assassinates|assassinated) ${name} `),
+        new RegExp(` (?:death|murder|execution|assassination) of ${name} `),
+        new RegExp(` ${name} s (?:death|murder|execution|assassination) `),
+      ];
+      return patterns.some((pattern) => {
+        const match = pattern.exec(padded);
+        if (!match) return false;
+        // Include a few words of lead-in so "if Ray Nadeem dies" / "I doubt … is killed" stay with the LLM.
+        const leadIn = padded.slice(Math.max(0, match.index - 30), match.index);
+        return !EXPLICIT_DEATH_HEDGE_REGEX.test(leadIn + match[0]);
+      });
+    })
+  );
+}
+
 function extractContextTerms(showContext, showName = "") {
   if (!showContext || typeof showContext !== "object") return [];
 
@@ -1708,12 +1813,11 @@ function computeDeterministicSignals({
     return Math.max(maxCount, count);
   }, 0);
   const isLikelyShowPage = matchedShows.some((showName) => looksLikeShowPage(pageUrl, showName));
-  const normalizedText = normalizeForMatch(text);
-  const deathNameHitCount = matchedShows.reduce((total, showName) => {
-    const deathNames = normalizeList(showContexts?.[showName]?.major_death_names);
-    const hits = deathNames.filter((name) => normalizedText.includes(normalizeForMatch(name))).length;
-    return total + hits;
-  }, 0);
+  const paddedText = ` ${normalizeForMatch(text)} `;
+  const deathVictims = matchedShows.flatMap((showName) => getDeathVictims(showContexts?.[showName]));
+  const deathNameHitCount = deathVictims.filter((aliases) =>
+    aliases.some((alias) => paddedText.includes(` ${alias} `))
+  ).length;
   const reviewMetaHardAllow = canHardAllowReviewMeta(text, deathNameHitCount);
   const sportsHardAllow = canHardAllowSportsCommentary(text, deathNameHitCount);
   const suppressPlotCues = reviewMetaHardAllow || sportsHardAllow;
@@ -1727,6 +1831,10 @@ function computeDeterministicSignals({
   // Speculative/leak language overrides casting and production hard-allows —
   // "spotted on set, seemingly returning as X" reveals character presences and must go to LLM.
   const isSpeculativeLeak = SIGNAL_PATTERNS.speculativeLeak.test(text);
+  // A character who dies, named next to death wording, is a spoiler even inside
+  // review / casting / Reception copy — let the LLM judge it instead of waving it through.
+  const hasNamedDeath = hasDeathCue && deathNameHitCount > 0;
+  const blocksContextHardAllow = hasRelationshipReveal || hasTwistIdentity || isSpeculativeLeak || hasNamedDeath;
   const sectionRisk = getSectionRiskAdjustment(sectionHint);
 
   // Generic tier1 matches should contribute modestly by default.
@@ -1753,6 +1861,11 @@ function computeDeterministicSignals({
 
   if (canHardAllowBoxOfficeDiscussion(text) || canHardAllowBoxOfficeDiscussion(fullText)) {
     return makeDeterministicHardAllow("deterministic-box-office", riskScore);
+  }
+
+  // Checks the full post too: the highest-risk snippet may not be the sentence with the death.
+  if (hasExplicitNamedDeath(text, deathVictims) || hasExplicitNamedDeath(fullText, deathVictims)) {
+    return makeDeterministicHardBlock("deterministic-named-death", riskScore, 0.85);
   }
 
   if (
@@ -1836,29 +1949,21 @@ function computeDeterministicSignals({
   if (
     (isLikelyShowPage || SIGNAL_PATTERNS.reviewMetaDiscussion.test(text)) &&
     looksLikeNonSpoilerContext &&
-    !hasRelationshipReveal &&
-    !hasTwistIdentity &&
-    !isSpeculativeLeak
+    !blocksContextHardAllow
   ) {
     return makeDeterministicHardAllow("deterministic-nonspoiler-context", riskScore, -0.6);
   }
 
   // Casting/production context: must not be speculative/leak language.
   // "spotted on set, seemingly returning as X" goes to LLM, not hard-allowed.
-  if (looksLikeCastingAnnouncement && !hasRelationshipReveal && !hasTwistIdentity && !isSpeculativeLeak) {
+  if (looksLikeCastingAnnouncement && !blocksContextHardAllow) {
     return makeDeterministicHardAllow("deterministic-casting-context", riskScore, -0.6);
   }
 
   // Section-level hard-allow: if the nearest heading is clearly non-plot
   // (Production, Broadcast, Reception, etc.) skip the LLM entirely.
-  // A relationship reveal, identity twist, or speculative leak can still override this.
-  if (
-    sectionHint &&
-    LOW_RISK_SECTION_REGEX.test(sectionHint) &&
-    !hasRelationshipReveal &&
-    !hasTwistIdentity &&
-    !isSpeculativeLeak
-  ) {
+  // A relationship reveal, identity twist, speculative leak, or named death can still override this.
+  if (sectionHint && LOW_RISK_SECTION_REGEX.test(sectionHint) && !blocksContextHardAllow) {
     return makeDeterministicHardAllow("deterministic-low-risk-section", riskScore, -0.7);
   }
 

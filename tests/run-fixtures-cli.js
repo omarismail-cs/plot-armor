@@ -12,7 +12,8 @@
  *
  * Loads background.js into a sandbox with a stubbed `chrome` API and in-memory storage,
  * so nothing touches your real extension state. Stored story graphs are empty, the same
- * as the in-browser runner on a fresh profile.
+ * as the in-browser runner on a fresh profile, unless a fixture supplies its own
+ * `showContexts` (show name -> story graph) to exercise graph-dependent rules.
  */
 const fs = require("fs");
 const path = require("path");
@@ -91,7 +92,12 @@ function loadBackground() {
     sandbox,
     { filename: "background.js" }
   );
-  return sandbox.__plotArmor;
+  return {
+    ...sandbox.__plotArmor,
+    setShowContexts(showContexts) {
+      local.showContexts = showContexts || {};
+    },
+  };
 }
 
 async function main() {
@@ -108,6 +114,7 @@ async function main() {
   let passed = 0;
 
   for (const f of selected) {
+    background.setShowContexts(f.showContexts);
     const verdict = await background.handleSemanticCheck(
       String(f.text || ""),
       "",

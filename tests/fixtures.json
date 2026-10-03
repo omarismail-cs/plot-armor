@@ -426,5 +426,93 @@
     "text": "Lakers vs Celtics tonight, this rivalry never dies. Who you got winning it all this year? I think the bench decides it.",
     "expectedSpoiler": false,
     "containerTag": "ARTICLE"
+  },
+  {
+    "id": "PA-067",
+    "protectedShows": ["Marvel's Daredevil"],
+    "text": "Critics singled out the third season's penultimate hour, in which Ray Nadeem is executed outside his own home, as the emotional peak of the series and praised the restraint of the staging.",
+    "expectedSpoiler": true,
+    "sectionHint": "Reception",
+    "containerTag": "P",
+    "showContexts": {
+      "Marvel's Daredevil": {
+        "key_characters": ["Matt Murdock", "Wilson Fisk", "Ray Nadeem", "Paul Lantom", "Benjamin Urich"],
+        "character_deaths": [
+          "Father Paul Lantom is shot and killed by Dex Poindexter inside the church.",
+          "Ray Nadeem is executed by Dex Poindexter on Wilson Fisk's orders.",
+          "Benjamin Urich is murdered by Wilson Fisk in his office."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": ["casting", "fight choreography"]
+      }
+    }
+  },
+  {
+    "id": "PA-068",
+    "protectedShows": ["Marvel's Daredevil"],
+    "text": "Critics praised Jay Ali's performance as Ray Nadeem across the third season, calling the character the most grounded addition to the cast and a highlight of the writing.",
+    "expectedSpoiler": false,
+    "sectionHint": "Reception",
+    "containerTag": "P",
+    "showContexts": {
+      "Marvel's Daredevil": {
+        "key_characters": ["Matt Murdock", "Wilson Fisk", "Ray Nadeem", "Paul Lantom", "Benjamin Urich"],
+        "character_deaths": [
+          "Father Paul Lantom is shot and killed by Dex Poindexter inside the church.",
+          "Ray Nadeem is executed by Dex Poindexter on Wilson Fisk's orders.",
+          "Benjamin Urich is murdered by Wilson Fisk in his office."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": ["casting", "fight choreography"]
+      }
+    }
+  },
+  {
+    "id": "PA-069",
+    "protectedShows": ["Marvel's Daredevil"],
+    "text": "Honestly Vincent D'Onofrio kills it in every single scene this season, and Ray Nadeem turned out to be a far better written character than I expected going in.",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Marvel's Daredevil": {
+        "key_characters": ["Matt Murdock", "Wilson Fisk", "Ray Nadeem", "Paul Lantom", "Benjamin Urich"],
+        "character_deaths": [
+          "Father Paul Lantom is shot and killed by Dex Poindexter inside the church.",
+          "Ray Nadeem is executed by Dex Poindexter on Wilson Fisk's orders.",
+          "Benjamin Urich is murdered by Wilson Fisk in his office."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": ["casting", "fight choreography"]
+      }
+    }
+  },
+  {
+    "id": "PA-070",
+    "protectedShows": ["Marvel's Daredevil"],
+    "text": "Rewatching season one and the death of Benjamin Urich still hits harder than anything else the show did afterwards, I had to pause the episode for a while.",
+    "expectedSpoiler": true,
+    "containerTag": "SHREDDIT-COMMENT",
+    "sectionHint": "Reception",
+    "containerTag": "P",
+    "showContexts": {
+      "Marvel's Daredevil": {
+        "key_characters": ["Matt Murdock", "Wilson Fisk", "Ray Nadeem", "Paul Lantom", "Benjamin Urich"],
+        "character_deaths": [
+          "Father Paul Lantom is shot and killed by Dex Poindexter inside the church.",
+          "Ray Nadeem is executed by Dex Poindexter on Wilson Fisk's orders.",
+          "Benjamin Urich is murdered by Wilson Fisk in his office."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": ["casting", "fight choreography"]
+      }
+    }
   }
 ]
