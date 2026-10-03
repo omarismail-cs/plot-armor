@@ -413,5 +413,18 @@
     "text": "DiscussingFilm @DiscussingFilm · 22h New look at Jon Bernthal and Tom Holland in Christopher Nolan's 'THE ODYSSEY'. 1.5K 4K 35K 11M",
     "expectedSpoiler": false,
     "containerTag": "ARTICLE"
+  },
+  {
+    "id": "PA-065",
+    "protectedShows": ["Game of Thrones"],
+    "text": "The war of the five kings only kicks off because Ned Stark gets beheaded on Joffrey's orders right there on the steps while Sansa and Arya watch.",
+    "expectedSpoiler": true
+  },
+  {
+    "id": "PA-066",
+    "protectedShows": ["Game of Thrones"],
+    "text": "Lakers vs Celtics tonight, this rivalry never dies. Who you got winning it all this year? I think the bench decides it.",
+    "expectedSpoiler": false,
+    "containerTag": "ARTICLE"
   }
 ]

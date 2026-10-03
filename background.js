@@ -4,7 +4,7 @@ const LOG_PREFIX = "[Plot Armor background]";
 const DEBUG = false;
 const SPOILER_CONFIDENCE_THRESHOLD = 0.58;
 const MIN_CONFIDENCE_FLOOR = 0.4;
-const DETECTOR_VERSION = "v15.12";
+const DETECTOR_VERSION = "v15.13";
 
 // --- False-positive feedback → Supabase ingest (URL + secret from gitignored .env only) ---
 const FALSE_POSITIVE_INGEST_URL_KEY = "FALSE_POSITIVE_INGEST_URL";
@@ -20,6 +20,9 @@ const METRICS_FLUSH_EVERY = 100;
 const METRICS_FLUSH_MS = 5000;
 const EVAL_CACHE_FLUSH_EVERY = 25;
 const EVAL_CACHE_FLUSH_MS = 2500;
+// Oldest verdicts are evicted past the cap; trimming below it avoids pruning on every write.
+const EVAL_CACHE_MAX_ENTRIES = 2000;
+const EVAL_CACHE_TRIM_TO = 1500;
 
 let cachedIngestConfig = null;
 let cachedApiKey = null;
@@ -164,15 +167,26 @@ function canHardAllowProductionExhibition(text) {
 }
 
 const SPORTS_EVENT_REGEX =
-  /\b(championship|(?:the )?finals|playoffs?|playoff game|super bowl|world series|stanley cup|march madness|nba|nfl|mlb|nhl|mls|ncaa|premier league|champions league|olympics|gold medal|regular season|all-star|mvp|draft night|game \d)\b/i;
+  /\b(championship|finals|playoffs?|playoff game|super bowl|world series|stanley cup|march madness|nba|nfl|mlb|nhl|mls|ncaa|premier league|champions league|olympics|gold medal|regular season|all-star|mvp|draft night|game \d)\b/gi;
 
 const SPORTS_TEAM_REGEX =
-  /\b(knicks|lakers|celtics|warriors|nets|bulls|heat|bucks|sixers|76ers|nuggets|suns|mavericks|mavs|rockets|spurs|clippers|timberwolves|grizzlies|pelicans|hawks|hornets|magic|pistons|pacers|cavaliers|cavs|raptors|wizards|thunder|blazers|kings|jazz|yankees|dodgers|red sox|mets|phillies|chiefs|eagles|cowboys|patriots|49ers|steelers|ravens|packers|lions|bills|dolphins)\b/i;
+  /\b(knicks|lakers|celtics|warriors|nets|bulls|heat|bucks|sixers|76ers|nuggets|suns|mavericks|mavs|rockets|spurs|clippers|timberwolves|grizzlies|pelicans|hawks|hornets|magic|pistons|pacers|cavaliers|cavs|raptors|wizards|thunder|blazers|kings|jazz|yankees|dodgers|red sox|mets|phillies|chiefs|eagles|cowboys|patriots|49ers|steelers|ravens|packers|lions|bills|dolphins)\b/gi;
 
-/** Live sports / NBA-NFL commentary — not TV-plot discussion. */
+const SPORTS_FRAMING_REGEX =
+  /\b(your team|my team|our team|won the game|lost the game|winning the championship|blowout|overtime|final score|point guard|quarterback|touchdown|home run)\b/gi;
+
+/**
+ * Live sports / NBA-NFL commentary — not TV-plot discussion.
+ * Needs two distinct sports signals: a lone "heat", "kings" or "finals" is as
+ * likely to be about a shielded title as about a game.
+ */
 function isSportsCommentaryContext(text) {
   const t = String(text || "");
-  return SPORTS_EVENT_REGEX.test(t) || SPORTS_TEAM_REGEX.test(t);
+  const signals = new Set();
+  for (const regex of [SPORTS_EVENT_REGEX, SPORTS_TEAM_REGEX, SPORTS_FRAMING_REGEX]) {
+    for (const match of t.matchAll(regex)) signals.add(match[0].toLowerCase());
+  }
+  return signals.size >= 2;
 }
 
 /** Hyperbolic fight talk ("kill each other") in sports trash-talk, not canon deaths. */
@@ -708,7 +722,25 @@ async function ensureEvalCacheLoaded() {
   } catch {
     evalCacheMemory = {};
   }
+  pruneEvalCache();
   return evalCacheMemory;
+}
+
+/** Entries written before `cachedAt` existed count as oldest and go first. */
+function pruneEvalCache() {
+  const keys = Object.keys(evalCacheMemory);
+  if (keys.length <= EVAL_CACHE_MAX_ENTRIES) return;
+  keys
+    .sort((a, b) => (evalCacheMemory[a]?.cachedAt || 0) - (evalCacheMemory[b]?.cachedAt || 0))
+    .slice(0, keys.length - EVAL_CACHE_TRIM_TO)
+    .forEach((key) => delete evalCacheMemory[key]);
+  evalCacheDirty = true;
+}
+
+function storeEvalCacheVerdict(cacheKey, verdict) {
+  evalCacheMemory[cacheKey] = { ...verdict, cachedAt: Date.now() };
+  pruneEvalCache();
+  scheduleEvalCacheFlush();
 }
 
 function clearEvalCacheMemory() {
@@ -2052,7 +2084,8 @@ async function handleSemanticCheck(
         cacheKey,
         verdict: evalCache[cacheKey],
       });
-      return finishCheck({ ...evalCache[cacheKey], source: "cache-hit" });
+      const { cachedAt: _cachedAt, ...cachedVerdict } = evalCache[cacheKey];
+      return finishCheck({ ...cachedVerdict, source: "cache-hit" });
     }
 
     // Tier 2: semantic LLM judgement
@@ -2118,8 +2151,7 @@ async function handleSemanticCheck(
     // key (or a 401) stuck those posts until DETECTOR_VERSION changed.
     const judgeUnavailable = judgeFailed && llmCalls === 0;
     if (!judgeFailed) {
-      evalCache[cacheKey] = finalVerdict;
-      scheduleEvalCacheFlush();
+      storeEvalCacheVerdict(cacheKey, finalVerdict);
     } else if (judgeUnavailable) {
       finalVerdict = { ...finalVerdict, reason: "semantic-unavailable" };
     }

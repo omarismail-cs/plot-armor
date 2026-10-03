@@ -8,11 +8,12 @@ Architecture, debugging, and regression testing. For install and everyday use, s
 |------|------|
 | `manifest.json` | MV3 config, permissions, CSP |
 | `popup.html` / `popup.js` | Protected titles, TMDB search, toggles |
-| `options.html` / `options.js` | API key storage (`chrome.storage.local`) |
+| `options.html` / `options.js` | API key storage (`chrome.storage.local`), detection metrics, false-positive reports |
 | `background.js` | Story context, spoiler engine, API calls, cache |
 | `content.js` | Page scan, blur/reveal, observers |
 | `tests/fixtures.json` | Fixed spoiler/non-spoiler cases |
-| `tests/run-fixtures.js` | Console runner for fixtures |
+| `tests/run-fixtures.js` | Console runner for fixtures (service worker) |
+| `tests/run-fixtures-cli.js` | Node runner for fixtures (no browser) |
 
 **Stack:** Chrome MV3, vanilla JS, OpenAI Chat Completions, TMDB API, `chrome.storage` (sync + local), `MutationObserver` + `IntersectionObserver`.
 
@@ -32,7 +33,7 @@ Current detector: `DETECTOR_VERSION` in `background.js` (cache keys include this
 
 ### Deterministic gates
 
-High-signal patterns can short-circuit to blur or hard-allow (e.g. relationship reveals, major spoiler cues with enough title context, speculative “leak” phrasing, narrow origin/injury reveal phrasing tied to a protected title). **Review/schedule meta** (`directed by`, `airs on Sunday`, `season finale review`, credits, air dates, etc.) hard-allows before the LLM when no plot-shaped overrides are present — including on Reddit/X, not only TMDB/Wikipedia show pages. **Sports commentary** (championship, finals, NBA/NFL teams, “your team”) hard-allows too; hyperbolic “kill each other” / “fighting” in that context is treated as trash-talk, not plot deaths. **Unreleased character reveals** (`first look at X in TITLE`, teaser/poster/trailer stills, leak/rumor phrasing, rumored matchups like `apparently we'll have X vs Y in TITLE`, footage analysis like `new footage from TITLE` / side-by-side comparisons / `X looks bigger in TITLE`) hard-block when the protected title matches — official promo and soft rumor phrasing are treated the same as leaks for “who shows up” / “what was shown” spoilers. Hard-block checks the **full post text**, not only the highest-risk snippet (short headlines were previously dropped). **Production/exhibition meta** (ScreenX, IMAX, “first film to be shot for…”) hard-allows; filming “shot” must not read as gun violence. **Box office speculation** (`realistic shot at $2 billion worldwide`, opening weekend / gross talk tied to a protected title) hard-allows too. **Unrelated personal posts** (coding side projects, journaling apps, etc.) hard-allow when no protected title is mentioned — even if loose tier1 tokens or casual phrasing (`as it turns out`, `dead simple`) match.
+High-signal patterns can short-circuit to blur or hard-allow (e.g. relationship reveals, major spoiler cues with enough title context, speculative “leak” phrasing, narrow origin/injury reveal phrasing tied to a protected title). **Review/schedule meta** (`directed by`, `airs on Sunday`, `season finale review`, credits, air dates, etc.) hard-allows before the LLM when no plot-shaped overrides are present — including on Reddit/X, not only TMDB/Wikipedia show pages. **Sports commentary** (championship, finals, NBA/NFL teams, “your team”) hard-allows too, but only with **two distinct sports signals** — a lone “heat”, “kings” or “finals” is as likely to be about a shielded title; hyperbolic “kill each other” / “fighting” in that context is treated as trash-talk, not plot deaths. **Unreleased character reveals** (`first look at X in TITLE`, teaser/poster/trailer stills, leak/rumor phrasing, rumored matchups like `apparently we'll have X vs Y in TITLE`, footage analysis like `new footage from TITLE` / side-by-side comparisons / `X looks bigger in TITLE`) hard-block when the protected title matches — official promo and soft rumor phrasing are treated the same as leaks for “who shows up” / “what was shown” spoilers. Hard-block checks the **full post text**, not only the highest-risk snippet (short headlines were previously dropped). **Production/exhibition meta** (ScreenX, IMAX, “first film to be shot for…”) hard-allows; filming “shot” must not read as gun violence. **Box office speculation** (`realistic shot at $2 billion worldwide`, opening weekend / gross talk tied to a protected title) hard-allows too. **Unrelated personal posts** (coding side projects, journaling apps, etc.) hard-allow when no protected title is mentioned — even if loose tier1 tokens or casual phrasing (`as it turns out`, `dead simple`) match.
 
 ### Tier 2 — semantic judge
 
@@ -43,7 +44,8 @@ High-signal patterns can short-circuit to blur or hard-allow (e.g. relationship 
 ### Verdict cache
 
 - `evalCache` in `chrome.storage.local`, keyed in part by detector version.
-- After pulling rule changes, clear cache (below) or expect mixed old/new behavior until entries expire.
+- Capped at 2,000 verdicts; past that the oldest are evicted down to 1,500 (`cachedAt` on each entry).
+- After pulling rule changes, clear cache (below) or expect mixed old/new behavior until entries are evicted.
 
 ## On-page behavior (`content.js`)
 
@@ -95,9 +97,28 @@ chrome.storage.local.set({ evalCache: {} });
 chrome.storage.local.set({ showContexts: {} });
 ```
 
-## Fixture regression (64 cases)
+## Fixture regression (66 cases)
 
-Fixed inputs in `tests/fixtures.json`; runner in `tests/run-fixtures.js`.
+Fixed inputs in `tests/fixtures.json`.
+
+### From the command line
+
+```bash
+node tests/run-fixtures-cli.js
+```
+
+Runs `background.js` in a sandbox with a stubbed `chrome` API. Offline by default: only cases the deterministic tiers resolve are scored, the rest are listed as needing the LLM, and no OpenAI quota is used. Exits non-zero on any failure.
+
+```bash
+node tests/run-fixtures-cli.js --live
+node tests/run-fixtures-cli.js --ids PA-001,PA-045 --verbose
+```
+
+`--live` also runs the semantic judge, reading `OPENAI_API_KEY` from the environment or `.env`.
+
+### In the service worker
+
+Runner in `tests/run-fixtures.js`.
 
 1. `chrome://extensions` → Plot Armor → **Inspect views: service worker**.
 2. Paste the full contents of `tests/run-fixtures.js` into the console.
