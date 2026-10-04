@@ -41,25 +41,12 @@ Plot Armor builds a story graph for each title you shield, covering its characte
 
 ## Demo
 
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <img src="./docs/popup.png" width="300" alt="Popup with three shielded titles, one paused" />
-      <br />
-      <sub>The shield list, with one title paused.</sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="./docs/popup-search.png" width="300" alt="Popup showing TMDB search suggestions" />
-      <br />
-      <sub>TMDB suggestions while searching.</sub>
-    </td>
-  </tr>
-</table>
-
 <div align="center">
-  <img src="./docs/plot-armor-add-show.gif" width="360" alt="Searching TMDB and adding a show" />
+  <img src="./docs/popup.png" height="400" alt="Popup with three shielded titles, one paused" />
+  &nbsp;&nbsp;
+  <img src="./docs/plot-armor-add-show.gif" height="400" alt="Searching TMDB and adding a show" />
   <br />
-  <sub>Adding a title.</sub>
+  <sub>The shield list with one title paused, and adding a title from a TMDB search.</sub>
 </div>
 
 ## How it works
