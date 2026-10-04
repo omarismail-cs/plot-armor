@@ -1463,6 +1463,8 @@ function extractContainerText(container) {
   // Nested replies are evaluated on their own; keep them out of the parent's text.
   const clone = container.cloneNode(true);
   clone.querySelectorAll(REDDIT_COMMENT_SELECTOR).forEach((node) => node.remove());
+  // A detached clone's innerText is its textContent, which includes inline script/style source.
+  clone.querySelectorAll("script, style, noscript, template").forEach((node) => node.remove());
   return collapseWhitespace(clone.innerText);
 }
 

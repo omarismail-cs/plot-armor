@@ -39,6 +39,8 @@ High-signal patterns can short-circuit to blur or hard-allow (e.g. relationship 
 ### Tier 2 — semantic judge
 
 - OpenAI JSON classifier; **missing story graphs** use an empty fallback so new titles still get judged.
+- **Title-specific:** the judge must name the title the event happens in (`eventTitle`, `happensInThisTitle`) before its verdict; a spoiler for a different title, same franchise or not, is discarded for this shield.
+- **Blind escalation is limited:** text that only says "spoiler" and matches no names is sent to the judge only for shields that have no cast list. A shield with a cast list and zero hits is skipped, because the judge tends to pin any untitled twist on whatever title it is asked about.
 - Judge failures log a **normalized error payload** (not opaque `[object Object]`).
 - With multiple active titles, the service may run **one LLM call per title** until a confident hit or the list is exhausted.
 
@@ -98,7 +100,7 @@ chrome.storage.local.set({ evalCache: {} });
 chrome.storage.local.set({ showContexts: {} });
 ```
 
-## Fixture regression (70 cases)
+## Fixture regression (73 cases)
 
 Fixed inputs in `tests/fixtures.json`. A case may carry its own `showContexts` (show name → story graph) to test graph-dependent rules; those run in the command-line runner only.
 

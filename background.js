@@ -4,7 +4,7 @@ const LOG_PREFIX = "[Plot Armor background]";
 const DEBUG = false;
 const SPOILER_CONFIDENCE_THRESHOLD = 0.58;
 const MIN_CONFIDENCE_FLOOR = 0.4;
-const DETECTOR_VERSION = "v15.15";
+const DETECTOR_VERSION = "v15.16";
 
 // --- False-positive feedback → Supabase ingest (URL + secret from gitignored .env only) ---
 const FALSE_POSITIVE_INGEST_URL_KEY = "FALSE_POSITIVE_INGEST_URL";
@@ -1701,10 +1701,20 @@ async function runSemanticJudge(showName, showContext, textToAnalyze, precedingC
     "  dismisses or debunks the rumor. Stating the rumor content still spoils it.",
     "- DO flag: crossover or guest-appearance rumors involving this title's characters in other upcoming films/shows.",
     "- A plot event is a spoiler regardless of which season it occurs in.",
+    "- TITLE-SPECIFIC: a released plot event only counts if it happens in THIS title. A twist, death or reveal from a",
+    "  DIFFERENT title is NOT a spoiler here — respond isSpoiler:false — even when that title is in the same franchise or",
+    "  shared universe and the characters involved also appear in this title (e.g. a reveal from a spin-off series is",
+    "  not a spoiler for an earlier film). The source material this title adapts (its book, game or comic) still counts.",
     "",
     `Supplementary story graph:\n${storyGraphBlock}`,
     "",
-    'Respond with a JSON object with keys: "isSpoiler" (boolean), "confidence" (number 0..1), "reason" (one sentence).',
+    // eventTitle comes first so the model names where the event happens before judging it.
+    'Respond with a JSON object with keys, in this order: "eventTitle" (the film or series in which the described',
+    'event happens, or "" if the text describes no plot event or you cannot tell), "happensInThisTitle" (boolean: true',
+    `ONLY if the text names "${showName}" or you know from your own knowledge that the event occurs in it, in its`,
+    "source material, or it is one of the unreleased-appearance cases above; false when eventTitle is a different",
+    "title, or when you cannot tell which title the event is from — never assume an untitled plot event belongs to",
+    'this title), "isSpoiler" (boolean), "confidence" (number 0..1), "reason" (one sentence).',
   ].join("\n");
 
   const raw = await callOpenAI(
@@ -1727,7 +1737,8 @@ async function runSemanticJudge(showName, showContext, textToAnalyze, precedingC
     const parsed = JSON.parse(jsonCandidate);
     const confidence = Number(parsed?.confidence);
     return {
-      isSpoiler: Boolean(parsed?.isSpoiler),
+      // A spoiler for some other title (same franchise or not) is not one for this shield.
+      isSpoiler: Boolean(parsed?.isSpoiler) && parsed?.happensInThisTitle !== false,
       confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(1, confidence)) : 0,
       reason: String(parsed?.reason || "").trim(),
     };
@@ -2119,6 +2130,7 @@ async function handleSemanticCheck(
     // run the semantic judge there so tests/run-fixtures.js stays meaningful.
     if (!matchedShows.length) {
       let escalationReason = "fixture-harness";
+      let escalatedShows = protectedShows;
       if (String(containerTag || "").trim() !== "FIXTURE") {
         const selfLabelsSpoiler = /\bspoilers?\b/i.test(scanScope);
         const isSpeculativeLeak = SIGNAL_PATTERNS.speculativeLeak.test(scanScope);
@@ -2132,11 +2144,23 @@ async function handleSemanticCheck(
           : futureAppearanceRumor
             ? "future-appearance-rumor"
             : "speculative-leak-cue";
+
+        // The word "spoiler" alone says nothing about which title. A shield with a cast list
+        // and zero name hits is almost certainly not the subject, and judging it blind makes
+        // the LLM pin any twist on it — so only shields with no cast list are judged that way.
+        if (!isSpeculativeLeak && !futureAppearanceRumor) {
+          escalatedShows = protectedShows.filter(
+            (showName) => extractContextTerms(showContexts[showName]).length === 0
+          );
+          if (!escalatedShows.length) {
+            return finishCheck({ isSpoiler: false, reason: "tier1-no-match", source: "tier1-no-match" });
+          }
+        }
       }
       debugLog(`${LOG_PREFIX} SEMANTIC_CHECK escalating to LLM (${escalationReason})`, {
-        protectedShows: protectedShows.length,
+        protectedShows: escalatedShows.length,
       });
-      matchedShows.push(...protectedShows);
+      matchedShows.push(...escalatedShows);
     }
 
     // Evaluate the highest-risk snippet inside long blocks for better relevance.

@@ -493,6 +493,46 @@
     }
   },
   {
+    "id": "PA-071",
+    "protectedShows": ["Avengers: Endgame"],
+    "text": "I thought Agnes was going to be the villain but didnt pick up on her being Agatha Harkness. The nosy neighbor was always kind of the antagonist on bewitched.",
+    "expectedSpoiler": false
+  },
+  {
+    "id": "PA-073",
+    "protectedShows": ["Avengers: Doomsday"],
+    "text": "Yeah kinda an auto-spoiler. The surprise was there was no surprise villain. The whole time it had been Agatha.",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Avengers: Doomsday": {
+        "key_characters": ["Victor Von Doom", "Steve Rogers", "Thor", "Sam Wilson", "Bucky Barnes", "Reed Richards", "Sue Storm", "Shang-Chi"],
+        "character_deaths": [],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": ["casting"]
+      }
+    }
+  },
+  {
+    "id": "PA-072",
+    "protectedShows": ["Avengers: Endgame"],
+    "text": "Wanda went through so much after Thanos. I thought Agnes was going to be the villain but didnt pick up on her being Agatha Harkness all along.",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Avengers: Endgame": {
+        "key_characters": ["Tony Stark", "Steve Rogers", "Thor", "Natasha Romanoff", "Clint Barton", "Bruce Banner", "Thanos", "Nebula", "Wanda Maximoff", "Scott Lang"],
+        "character_deaths": [],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": ["casting", "box office"]
+      }
+    }
+  },
+  {
     "id": "PA-070",
     "protectedShows": ["Marvel's Daredevil"],
     "text": "Rewatching season one and the death of Benjamin Urich still hits harder than anything else the show did afterwards, I had to pause the episode for a while.",
