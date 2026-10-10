@@ -988,9 +988,23 @@ function looksLikeShowPage(pageUrl, showName) {
     .every((token) => normalizedUrl.includes(token));
 }
 
+/**
+ * fetch() rejects with a TypeError ("Failed to fetch") when the connection drops
+ * or the request never leaves the machine. One retry covers a brief blip.
+ */
+async function fetchWithNetworkRetry(url, init) {
+  try {
+    return await fetch(url, init);
+  } catch (error) {
+    if (error?.name !== "TypeError") throw error;
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    return fetch(url, init);
+  }
+}
+
 async function callOpenAI(messages, temperature = 0.2, extraBody = {}) {
   const apiKey = await loadOpenAiApiKey();
-  const response = await fetch("https://api.openai.com/v1/chat/completions", {
+  const response = await fetchWithNetworkRetry("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
