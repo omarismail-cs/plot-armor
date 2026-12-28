@@ -32,6 +32,7 @@ function loadBackground({ local = {}, openAi, seasons = 0 }) {
   let writes = 0;
   let badge = "";
   let onStorageChanged = () => {};
+  let onMessage;
   const area = (store) => ({
     get: async (keys) =>
       structuredClone(Object.fromEntries([].concat(keys).filter((k) => k in store).map((k) => [k, store[k]]))),
@@ -62,7 +63,7 @@ function loadBackground({ local = {}, openAi, seasons = 0 }) {
     chrome: {
       action: { setBadgeText: ({ text }) => (badge = text), setBadgeBackgroundColor() {} },
       storage: { local: area(local), sync: area({}), onChanged: { addListener: (fn) => (onStorageChanged = fn) } },
-      runtime: { onMessage: { addListener() {} }, onStartup: { addListener() {} }, getPlatformInfo: async () => ({}) },
+      runtime: { onMessage: { addListener: (fn) => (onMessage = fn) }, onStartup: { addListener() {} }, getPlatformInfo: async () => ({}) },
     },
   };
   vm.createContext(sandbox);
@@ -72,6 +73,8 @@ function loadBackground({ local = {}, openAi, seasons = 0 }) {
     local,
     graphWrites: () => writes,
     badge: () => badge,
+    sendMessage: (message) =>
+      new Promise((resolve) => assert.equal(onMessage(message, {}, resolve), true, "keeps the reply channel open")),
     saveKey: async (key) => {
       local.OPENAI_API_KEY = key;
       onStorageChanged({ OPENAI_API_KEY: { newValue: key } }, "local");
@@ -234,6 +237,13 @@ test("a title is still recognised however people write it", async () => {
     ["Lord of the Rings had the whole room gasping at the end.", "The Lord of the Rings: The Rings of Power"],
     ["Dead Reckoning had the whole room gasping at the end.", "Mission: Impossible - Dead Reckoning Part One"],
     ["Agents of SHIELD had the whole room gasping at the end.", "Agents of S.H.I.E.L.D."],
+    ["Greys Anatomy's finale had the whole room gasping at the end.", "Grey's Anatomy"],
+    ["Guardians of the Galaxy had the whole room gasping at the end.", "Guardians of the Galaxy Vol. 3"],
+    [
+      "The showrunner announced in June that filming starts next spring for the upcoming television series. " +
+        "Also in Daredevil's Netflix premiere, the masked vigilante goes blind again after the rooftop clash.",
+      "Marvel's Daredevil",
+    ],
     ["Pokemon had the whole room gasping by the time it was over.", "Pokémon"],
   ];
   for (const [text, show] of posts) {
@@ -248,6 +258,8 @@ test("a short form of a title never blurs without asking the AI", async () => {
     ["I turned my coat inside out and turns out it was my brother's jacket!", "Inside Out 2"],
     ["In chapter two of the biography, he is revealed to be her father.", "It: Chapter Two"],
     ["In part three of the documentary, she turns out to be his daughter.", "Back to the Future: Part Three"],
+    ["Just like that, it turns out he is her brother and he dies in the ending!", "And Just Like That..."],
+    ["Tell me you saw that twist where he is revealed to be her father!", "Me & You"],
     ["My avatar fell in the way of water and dies immediately in this game.", "Avatar: The Way of Water"],
   ];
   for (const [text, show] of posts) {
@@ -390,6 +402,14 @@ test("adding a title with a bad key shows the warning too", async () => {
   await bg.handleShowAdded("Show");
   await wait(20);
   assert.equal(bg.local.protectionIssue, "bad-key");
+});
+
+test("the page gets its answer through the reply callback, which every Chrome version supports", async () => {
+  const bg = loadBackground({ openAi: async () => notSpoiler() });
+  const reply = await bg.sendMessage({ type: "SEMANTIC_CHECK", textToAnalyze: "Severance is on.", protectedShows: ["Severance"] });
+  assert.equal(reply.ok, true);
+  assert.equal(reply.data.isSpoiler, false);
+  assert.equal((await bg.sendMessage({ type: "NOPE" })).ok, false);
 });
 
 test("a brief OpenAI error is retried", async () => {
