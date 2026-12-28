@@ -4,7 +4,7 @@ const LOG_PREFIX = "[Plot Armor background]";
 const DEBUG = false;
 const SPOILER_CONFIDENCE_THRESHOLD = 0.58;
 const MIN_CONFIDENCE_FLOOR = 0.4;
-const DETECTOR_VERSION = "v15.17";
+const DETECTOR_VERSION = "v15.18";
 
 // --- False-positive feedback → Supabase ingest (URL + secret from gitignored .env only) ---
 const FALSE_POSITIVE_INGEST_URL_KEY = "FALSE_POSITIVE_INGEST_URL";
@@ -1571,6 +1571,9 @@ function getDeathVictims(showContext) {
   return [...victims, ...legacy].filter((aliases) => aliases[0]);
 }
 
+/** Every verb and noun hasExplicitNamedDeath looks for; lets posts without one skip the victim lookup. */
+const EXPLICIT_DEATH_WORD_REGEX =
+  /\b(?:executed|executes|execution|killed|kills|murdered|murders|murder|slain|assassinated|assassinates|assassination|beheaded|dies|died|death)\b/i;
 const EXPLICIT_DEATH_HEDGE_REGEX = /\b(?:not|never|almost|nearly|isn|wasn|doesn|didn|if|whether|maybe|might|could)\b/;
 
 /**
@@ -1583,6 +1586,7 @@ function hasExplicitNamedDeath(text, victims) {
   const padded = ` ${normalizeForMatch(text)} `;
   return victims.some((aliases) =>
     aliases.some((name) => {
+      if (!padded.includes(` ${name} `)) return false;
       // Aliases are already normalized to [a-z0-9_ ], so they are regex-safe.
       const patterns = [
         new RegExp(
@@ -1890,11 +1894,6 @@ function computeDeterministicSignals({
     return makeDeterministicHardAllow("deterministic-box-office", riskScore);
   }
 
-  // Checks the full post too: the highest-risk snippet may not be the sentence with the death.
-  if (hasExplicitNamedDeath(text, deathVictims) || hasExplicitNamedDeath(fullText, deathVictims)) {
-    return makeDeterministicHardBlock("deterministic-named-death", riskScore, 0.85);
-  }
-
   if (
     hasRelationshipReveal &&
     strongestTier1MatchCount >= 1 &&
@@ -2082,17 +2081,10 @@ async function handleSemanticCheck(
       return finishCheck({ isSpoiler: false, reason: "empty-text" }, { countable: false });
     }
 
-    if (isDeterministicNonFictionSnippet(text)) {
-      return hardAllow("deterministic-nonfiction-copy", "tier0-hard-allow", 0.02);
-    }
-
-    // Tier 0 + Tier 1 scans include preceding context so pronoun-only snippets
-    // still inherit entity hits. The LLM still receives preceding separately.
+    // Tier 1 matching includes preceding context so pronoun-only snippets still
+    // inherit entity hits. The LLM still receives preceding separately.
     const precedingTrim = String(precedingContext || "").trim();
     const scanScope = [precedingTrim, text].filter(Boolean).join("\n\n");
-
-    if (canHardAllowSportsCommentary(scanScope)) return hardAllow("deterministic-sports-commentary");
-    if (canHardAllowProductionExhibition(scanScope)) return hardAllow("deterministic-production-exhibition");
 
     const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY]);
     const showContexts = local[SHOW_CONTEXTS_KEY] || {};
@@ -2115,10 +2107,32 @@ async function handleSemanticCheck(
       return finishCheck({ isSpoiler: false, reason: "no-active-shows" }, { countable: false });
     }
 
-    if (canHardAllowCareerAdvice(scanScope, protectedShows)) return hardAllow("deterministic-career-advice");
-    if (canHardAllowGamingMmoPost(scanScope, protectedShows)) return hardAllow("deterministic-gaming-mmo");
-    if (canHardAllowPromoTrailer(scanScope, protectedShows)) return hardAllow("deterministic-promo-trailer");
-    if (isFranchiseBusinessMetaContext(scanScope)) return hardAllow("deterministic-franchise-business-meta");
+    // Runs before every hard-allow: words like "IMAX" or "opening weekend" must not hide a stated death.
+    const namedDeathShow =
+      EXPLICIT_DEATH_WORD_REGEX.test(text) &&
+      protectedShows.find((showName) => hasExplicitNamedDeath(text, getDeathVictims(showContexts[showName])));
+    if (namedDeathShow) {
+      return finishCheck({
+        isSpoiler: true,
+        confidence: 0.95,
+        reason: "deterministic-named-death",
+        matchedShow: namedDeathShow,
+        source: "tier1-hard-block",
+        sectionHint,
+        containerTag,
+      });
+    }
+
+    // Judged on the post alone: a neighbouring comment must not mark this one as safe.
+    if (isDeterministicNonFictionSnippet(text)) {
+      return hardAllow("deterministic-nonfiction-copy", "tier0-hard-allow", 0.02);
+    }
+    if (canHardAllowSportsCommentary(text)) return hardAllow("deterministic-sports-commentary");
+    if (canHardAllowProductionExhibition(text)) return hardAllow("deterministic-production-exhibition");
+    if (canHardAllowCareerAdvice(text, protectedShows)) return hardAllow("deterministic-career-advice");
+    if (canHardAllowGamingMmoPost(text, protectedShows)) return hardAllow("deterministic-gaming-mmo");
+    if (canHardAllowPromoTrailer(text, protectedShows)) return hardAllow("deterministic-promo-trailer");
+    if (isFranchiseBusinessMetaContext(text)) return hardAllow("deterministic-franchise-business-meta");
 
     const tier1ByShow = {};
     const matchedShows = protectedShows.filter((showName) => {

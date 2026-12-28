@@ -25,7 +25,8 @@ Current detector: `DETECTOR_VERSION` in `background.js` (cache keys include this
 
 - Fast entity and story-graph matching.
 - Scan uses **main text + optional preceding context** so pronoun-only lines can inherit names from the line before.
-- **Death victims** are derived from the story graph's `character_deaths` sentences (`getDeathVictims`). An explicit statement that a victim dies (`Ray Nadeem is executed`, `the death of X`, `Y kills X`) **hard-blocks** as `deterministic-named-death` with no LLM call; hedged phrasing (`if X dies`, `almost killed`) does not. A victim merely named near looser death wording raises the risk score and stops the review / casting / low-risk-section hard-allows, so that text goes to the LLM. Figurative `kills it` / `killing it` is ignored as a death or plot cue.
+- Hard-allow rules look at the **main text only**, so a neighbouring comment cannot mark a post as safe.
+- **Death victims** are derived from the story graph's `character_deaths` sentences (`getDeathVictims`). An explicit statement that a victim dies (`Ray Nadeem is executed`, `the death of X`, `Y kills X`) **hard-blocks** as `deterministic-named-death` with no LLM call, before any hard-allow rule runs; hedged phrasing (`if X dies`, `almost killed`) does not. A victim merely named near looser death wording raises the risk score and stops the review / casting / low-risk-section hard-allows, so that text goes to the LLM. Figurative `kills it` / `killing it` is ignored as a death or plot cue.
 
 ### Escalation to Tier 2 (LLM)
 
@@ -100,7 +101,7 @@ chrome.storage.local.set({ evalCache: {} });
 chrome.storage.local.set({ showContexts: {} });
 ```
 
-## Fixture regression (73 cases)
+## Fixture regression (81 cases)
 
 Fixed inputs in `tests/fixtures.json`. A case may carry its own `showContexts` (show name → story graph) to test graph-dependent rules; those run in the command-line runner only.
 

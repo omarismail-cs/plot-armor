@@ -554,5 +554,230 @@
         "safe_topics": ["casting", "fight choreography"]
       }
     }
+  },
+  {
+    "id": "PA-074",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "Saw the finale in IMAX last night. Ned Stark is executed on the steps in front of everyone.",
+    "expectedSpoiler": true,
+    "expectedMatchedShow": "Game of Thrones",
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Arya Stark"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": [
+          "casting"
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-075",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "Huge opening weekend numbers. Ned Stark is executed on the steps in front of everyone.",
+    "expectedSpoiler": true,
+    "expectedMatchedShow": "Game of Thrones",
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Arya Stark"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": [
+          "casting"
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-076",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "Watching on Disney+ and it is a big deal that Ned Stark is executed on the steps.",
+    "expectedSpoiler": true,
+    "expectedMatchedShow": "Game of Thrones",
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Arya Stark"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": [
+          "casting"
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-077",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "The kings fight over magic and then Ned Stark is executed on the steps in front of everyone.",
+    "expectedSpoiler": true,
+    "expectedMatchedShow": "Game of Thrones",
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Arya Stark"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": [
+          "casting"
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-078",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "Ned Stark is executed on the steps and I could not believe they did that.",
+    "precedingContext": "I watched this one in IMAX.",
+    "expectedSpoiler": true,
+    "expectedMatchedShow": "Game of Thrones",
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Arya Stark"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": [
+          "casting"
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-079",
+    "protectedShows": [
+      "Succession",
+      "Game of Thrones"
+    ],
+    "text": "Ned Stark is executed on the steps and I could not believe they did that.",
+    "expectedSpoiler": true,
+    "expectedMatchedShow": "Game of Thrones",
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Arya Stark"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": [
+          "casting"
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-080",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "Jon Snow and Arya Stark looked incredible on the IMAX screen, the picture and sound were worth the ticket.",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Arya Stark"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": [
+          "casting"
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-081",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "I watched this one in IMAX and the sound was incredible, well worth the ticket.",
+    "precedingContext": "Ned Stark is executed on the steps in front of everyone.",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Arya Stark"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": [
+          "casting"
+        ]
+      }
+    }
   }
 ]
