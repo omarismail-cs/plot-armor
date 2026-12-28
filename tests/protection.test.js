@@ -109,6 +109,16 @@ test("a re-add without TMDB data keeps the known cast names", async () => {
   assert.deepEqual([...bg.local.showContexts.Show.key_characters], GOOD_GRAPH.key_characters);
 });
 
+test("a re-add where TMDB sends no cast list keeps the known cast names", async () => {
+  const bg = loadBackground({
+    local: { showContexts: { Show: { ...GOOD_GRAPH, tmdb_character_names: ["Doctor Doom"] } } },
+    seasons: 1,
+    openAi: async () => openAiReply(GOOD_GRAPH),
+  });
+  await bg.handleShowAdded("Show", { id: 1, mediaType: "tv" });
+  assert.deepEqual([...bg.local.showContexts.Show.tmdb_character_names], ["Doctor Doom"]);
+});
+
 test("a re-add where one season fails keeps the existing story graph and reports it", async () => {
   const bg = loadBackground({
     local: { showContexts: { Show: GOOD_GRAPH } },
@@ -175,6 +185,7 @@ test("one common word from a title does not count as the title", async () => {
     ["Last night I watched that movie and loved the villain origin story.", "The Last of Us"],
     ["This board game took us four hours and I would happily play again.", "Game of Thrones"],
     ["My new running shoes from this brand hurt after a couple of miles.", "Spider-Man: Brand New Day"],
+    ["Please call 911 right now, there is a fire in the building next door.", "9-1-1"],
     ["The second part of the recipe was harder, but part two of the video helped.", "Dune: Part Two"],
   ];
   for (const [text, show] of posts) {
@@ -192,9 +203,33 @@ test("a title is still recognised however people write it", async () => {
     ["I am three seasons into Greys Anatomy and that ending hurt.", "Grey's Anatomy"],
     ["Deadpool and Wolverine had the whole room gasping at the end.", "Deadpool & Wolverine"],
     ["Severance had the whole room gasping by the time it was over.", "Severance"],
+    ["Daredevil had the whole room gasping by the time it was over.", "Marvel's Daredevil"],
+    ["Last of Us had the whole room gasping by the time it was over.", "The Last of Us"],
+    ["Mandalorian had the whole room gasping by the time it was over.", "The Mandalorian"],
+    ["Rings of Power had the whole room gasping at the end.", "The Lord of the Rings: The Rings of Power"],
+    ["Lord of the Rings had the whole room gasping at the end.", "The Lord of the Rings: The Rings of Power"],
+    ["Dead Reckoning had the whole room gasping at the end.", "Mission: Impossible - Dead Reckoning Part One"],
+    ["Agents of SHIELD had the whole room gasping at the end.", "Agents of S.H.I.E.L.D."],
+    ["Pokemon had the whole room gasping by the time it was over.", "Pokémon"],
   ];
   for (const [text, show] of posts) {
     assert.deepEqual((await judgedTitles(text, [show])).judged, [show], `${show}: ${text}`);
+  }
+});
+
+test("a short form of a title never blurs without asking the AI", async () => {
+  const posts = [
+    ["It's a brand new day and it turns out she is my sister!", "Spider-Man: Brand New Day"],
+    ["My kid wore a Spider-Man shirt on a brand new day when his team fails to qualify.", "Spider-Man: Brand New Day"],
+    ["I turned my coat inside out and turns out it was my brother's jacket!", "Inside Out 2"],
+    ["In chapter two of the biography, he is revealed to be her father.", "It: Chapter Two"],
+    ["In part three of the documentary, she turns out to be his daughter.", "Back to the Future: Part Three"],
+    ["My avatar fell in the way of water and dies immediately in this game.", "Avatar: The Way of Water"],
+  ];
+  for (const [text, show] of posts) {
+    for (const contexts of [{}, { [show]: GOOD_GRAPH }]) {
+      assert.equal((await judgedTitles(text, [show], contexts)).isSpoiler, false, `${show}: ${text}`);
+    }
   }
 });
 
