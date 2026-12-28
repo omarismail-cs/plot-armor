@@ -4,7 +4,7 @@ const LOG_PREFIX = "[Plot Armor background]";
 const DEBUG = false;
 const SPOILER_CONFIDENCE_THRESHOLD = 0.58;
 const MIN_CONFIDENCE_FLOOR = 0.4;
-const DETECTOR_VERSION = "v15.16";
+const DETECTOR_VERSION = "v15.17";
 
 // --- False-positive feedback → Supabase ingest (URL + secret from gitignored .env only) ---
 const FALSE_POSITIVE_INGEST_URL_KEY = "FALSE_POSITIVE_INGEST_URL";
@@ -1011,7 +1011,9 @@ async function callOpenAI(messages, temperature = 0.2, extraBody = {}) {
       Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model: "gpt-4o-mini",
+      model: "gpt-6-luna",
+      // Off for speed and cost. The model also rejects a custom temperature when reasoning is on.
+      reasoning_effort: "none",
       messages,
       temperature,
       ...extraBody,
