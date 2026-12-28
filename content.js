@@ -1226,6 +1226,13 @@ function revealContainer(container, options = {}) {
   logicalContainer.style.position = "";
   removePlotArmorReportButtonsInScope(logicalContainer);
 
+  // The feed card around a Reddit post can carry its own blur if it loaded first.
+  const feedWrapper = findRedditFeedWrapper(logicalContainer);
+  if (feedWrapper) {
+    stripPlotArmorBlurShell(feedWrapper);
+    feedWrapper.style.position = "";
+  }
+
   // Only commitPlotArmorUserReveal records a user reveal. This also runs when the extension
   // removes its own blur, and recording that would leave a Reddit post unprotected for good.
   if (skipReport) return;

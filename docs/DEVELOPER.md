@@ -48,7 +48,7 @@ High-signal patterns can short-circuit to blur or hard-allow (e.g. relationship 
 
 ### Verdict cache
 
-- `evalCache` in `chrome.storage.local`, keyed in part by detector version.
+- `evalCache` in `chrome.storage.local`, keyed in part by detector version and the story graphs of the matched titles.
 - Capped at 2,000 verdicts; past that the oldest are evicted down to 1,500 (`cachedAt` on each entry).
 - After pulling rule changes, clear cache (below) or expect mixed old/new behavior until entries are evicted.
 

@@ -1418,13 +1418,15 @@ let showContextsWrite = Promise.resolve();
 /**
  * Story graphs share one storage key and take many seconds to build, so each change
  * re-reads the latest copy and waits its turn. Otherwise two adds overwrite each other.
+ * `change` can return false to leave storage untouched.
  */
 function updateShowContexts(change) {
   const write = showContextsWrite.then(async () => {
     const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY]);
     const showContexts = local[SHOW_CONTEXTS_KEY] || {};
-    change(showContexts);
-    await chrome.storage.local.set({ [SHOW_CONTEXTS_KEY]: showContexts });
+    if (change(showContexts) !== false) {
+      await chrome.storage.local.set({ [SHOW_CONTEXTS_KEY]: showContexts });
+    }
     return showContexts;
   });
   showContextsWrite = write.catch(() => {});
@@ -1496,10 +1498,15 @@ async function handleShowAdded(showName, tmdbSelection = null) {
   if (tmdbContext) {
     context.tmdb_character_names = tmdbContext.characterNames || [];
     context.tmdb_actor_names = tmdbContext.actorNames || [];
+  } else if (tmdbSelection?.id) {
+    incomplete = true;
   }
   await updateShowContexts((showContexts) => {
-    // A failed or partial rebuild must not replace a graph that already works.
-    if (incomplete && hasStoryGraph(showContexts[showName])) return;
+    // A failed, partial or empty rebuild must not replace a graph that already works.
+    if (hasStoryGraph(showContexts[showName]) && (incomplete || !hasStoryGraph(context))) {
+      incomplete = true;
+      return false;
+    }
     showContexts[showName] = context;
   });
   debugLog(`${LOG_PREFIX} SHOW_ADDED stored story graph`, {
@@ -1513,7 +1520,7 @@ async function handleShowAdded(showName, tmdbSelection = null) {
     tmdbGrounded: Boolean(tmdbContext),
     incomplete,
   });
-  return { showName, context, tmdbGrounded: Boolean(tmdbContext), incomplete };
+  return { showName, tmdbGrounded: Boolean(tmdbContext), incomplete };
 }
 
 async function handleShowRemoved(showName) {
@@ -1640,7 +1647,8 @@ function sentenceStatesNamedDeath(sentence, victims) {
 }
 
 function extractContextTerms(showContext, showName = "") {
-  if (!showContext || typeof showContext !== "object") return [];
+  // No story graph yet (still building, or a synced second device): the title itself still counts.
+  if (!showContext || typeof showContext !== "object") return normalizeList([showName]);
 
   // LLM-generated key_characters covers all seasons; TMDB cast is a billing-order fallback.
   const llmCharacters = normalizeList(showContext.key_characters);
@@ -2276,10 +2284,12 @@ async function handleSemanticCheck(
       });
     }
 
+    // Part of the key, so a verdict made before a story graph was built or rebuilt is not reused.
+    const graphHash = hashText(JSON.stringify([...matchedShows].sort().map((showName) => showContexts[showName] || null)));
     const cacheKey = hashText(
       `${DETECTOR_VERSION}::${evaluationText}::${evalCachePageBucket(pageUrl)}::${normalizeForMatch(
         sectionHint
-      )}::${containerTag}::${normalizeForMatch(precedingTrim.slice(0, 480))}::${[...matchedShows].sort().join("|")}`
+      )}::${containerTag}::${normalizeForMatch(precedingTrim.slice(0, 480))}::${[...matchedShows].sort().join("|")}::${graphHash}`
     );
     if (evalCache[cacheKey] && typeof evalCache[cacheKey] === "object") {
       debugLog(`${LOG_PREFIX} SEMANTIC_CHECK cache-hit`, {

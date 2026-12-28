@@ -54,11 +54,11 @@ function loadBackground({ local = {}, openAi, seasons = 0 }) {
     URL,
     chrome: {
       storage: { local: area(local), sync: area({}), onChanged: { addListener() {} } },
-      runtime: { onMessage: { addListener() {} } },
+      runtime: { onMessage: { addListener() {} }, getPlatformInfo: async () => ({}) },
     },
   };
   vm.createContext(sandbox);
-  vm.runInContext(`${readSource("background.js")};globalThis.api = { handleShowAdded, handleShowRemoved };`, sandbox);
+  vm.runInContext(`${readSource("background.js")};globalThis.api = { handleShowAdded, handleShowRemoved, handleSemanticCheck };`, sandbox);
   return { ...sandbox.api, local };
 }
 
@@ -104,6 +104,40 @@ test("a re-add where one season fails keeps the existing story graph and reports
   const result = await bg.handleShowAdded("Show", { id: 1, mediaType: "tv" });
   assert.equal(result.incomplete, true);
   assert.deepEqual(bg.local.showContexts.Show.key_characters, GOOD_GRAPH.key_characters);
+});
+
+test("an empty AI reply on a re-add keeps the existing story graph and reports it", async () => {
+  const bg = loadBackground({ local: { showContexts: { Show: GOOD_GRAPH } }, openAi: async () => openAiReply({}) });
+  const result = await bg.handleShowAdded("Show");
+  assert.equal(result.incomplete, true);
+  assert.deepEqual(bg.local.showContexts.Show.character_deaths, GOOD_GRAPH.character_deaths);
+});
+
+test("a re-add without TMDB data keeps the existing story graph and reports it", async () => {
+  const bg = loadBackground({
+    local: { showContexts: { Show: GOOD_GRAPH } },
+    openAi: async () => openAiReply({ key_characters: ["Someone Else"] }),
+  });
+  const result = await bg.handleShowAdded("Show", { id: 1, mediaType: "tv" });
+  assert.equal(result.incomplete, true);
+  assert.deepEqual(bg.local.showContexts.Show.key_characters, GOOD_GRAPH.key_characters);
+});
+
+test("a verdict from before the story graph was ready is not reused", async () => {
+  let judged = 0;
+  const bg = loadBackground({
+    openAi: async () => {
+      judged += 1;
+      return openAiReply({ isSpoiler: false, confidence: 0.1 });
+    },
+  });
+  const check = () => bg.handleSemanticCheck("Severance has me hooked and I keep thinking about that office.", "", "", "P", "", ["Severance"]);
+  await check();
+  await check();
+  assert.equal(judged, 1, "same graph: the cached verdict is reused");
+  bg.local.showContexts = { Severance: { key_characters: ["Mark Scout"], character_deaths: [] } };
+  await check();
+  assert.equal(judged, 2, "new graph: the post is judged again");
 });
 
 test("a successful re-add replaces the old story graph", async () => {
@@ -260,8 +294,10 @@ test("the extension removing its own blur on Reddit does not count as a user rev
   post.attributes.permalink = "/r/x/comments/a/";
   post.classList.remove = () => {};
   post.parentElement = { closest: () => wrapper };
-  wrapper.classList.remove = () => {};
+  let wrapperUnblurred = false;
+  wrapper.classList.remove = () => (wrapperUnblurred = true);
   wrapper.querySelector = (selector) => (selector === "shreddit-post" ? post : null);
   page.revealContainer(post, { skipReport: true });
   assert.equal(page.wasPlotArmorUserRevealed(post), false);
+  assert.equal(wrapperUnblurred, true, "a blur on the surrounding feed card is removed too");
 });
