@@ -779,5 +779,116 @@
         ]
       }
     }
+  },
+  {
+    "id": "PA-082",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "Bran Stark is chosen as the new king of the Six Kingdoms in the finale while Jon Snow is exiled.",
+    "precedingContext": "I watched this one in IMAX.",
+    "expectedSpoiler": true,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Bran Stark",
+          "Hodor"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders.",
+          "Hodor is killed by wights while holding the door."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-083",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "I watched the whole first season in IMAX and really could not believe it. Ned Stark is executed on the steps in front of everyone.",
+    "expectedSpoiler": true,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Bran Stark",
+          "Hodor"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders.",
+          "Hodor is killed by wights while holding the door."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-084",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "Saw that episode on an IMAX screen and I was a mess when Hodor dies holding the door.",
+    "expectedSpoiler": true,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Bran Stark",
+          "Hodor"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders.",
+          "Hodor is killed by wights while holding the door."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-085",
+    "protectedShows": [
+      "The Last of Us"
+    ],
+    "text": "NFL playoffs: the Ravens O-line collapsed and the Chiefs pass rush killed Henry on every drive.",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "The Last of Us": {
+        "key_characters": [
+          "Henry",
+          "Sam",
+          "Joel Miller"
+        ],
+        "character_deaths": [
+          "Henry dies by suicide after shooting Sam."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-086",
+    "protectedShows": [
+      "Succession"
+    ],
+    "text": "Deadpool & Wolverine's $200M opening weekend kills Logan's R-rated box office record worldwide.",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Succession": {
+        "key_characters": [
+          "Logan Roy",
+          "Kendall Roy"
+        ],
+        "character_deaths": [
+          "Logan dies on the plane."
+        ]
+      }
+    }
   }
 ]
