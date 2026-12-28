@@ -14,6 +14,7 @@ Architecture, debugging, and regression testing. For install and everyday use, s
 | `tests/fixtures.json` | Fixed spoiler/non-spoiler cases |
 | `tests/run-fixtures.js` | Console runner for fixtures (service worker) |
 | `tests/run-fixtures-cli.js` | Node runner for fixtures (no browser) |
+| `tests/protection.test.js` | Checks that shield list changes never drop protection: `node --test tests/protection.test.js` |
 
 **Stack:** Chrome MV3, vanilla JS, OpenAI Chat Completions, TMDB API, `chrome.storage` (sync + local), `MutationObserver` + `IntersectionObserver`.
 
@@ -24,6 +25,7 @@ Current detector: `DETECTOR_VERSION` in `background.js` (cache keys include this
 ### Tier 1 — local / story graph
 
 - Fast entity and story-graph matching.
+- Character and actor names also match word by word. **Titles match as whole phrases** (`matchTitle`), so "last" is not a hit for *The Last of Us*; short forms (`Last of Us`, `Daredevil`, a part before a colon, a long subtitle, no sequel number) count too, but only send the text to the LLM: they are never evidence for a hard-block.
 - Scan uses **main text + optional preceding context** so pronoun-only lines can inherit names from the line before.
 - Hard-allow rules must match the **main text**. The preceding text can only veto them, so a neighbouring comment cannot mark a post as safe.
 - **Death victims** are derived from the story graph's `character_deaths` sentences (`getDeathVictims`). An explicit statement that a victim dies (`Ray Nadeem is executed`, `the death of X`, `Y kills X`) **hard-blocks** as `deterministic-named-death` with no LLM call, before any hard-allow rule runs. A one-word name (`Logan`) is too ambiguous for that, so it skips the hard-allow and hard-block rules and goes to the LLM instead; hedged phrasing (`if X dies`, `almost killed`) does not. A victim merely named near looser death wording raises the risk score and stops the review / casting / low-risk-section hard-allows, so that text goes to the LLM. Figurative `kills it` / `killing it` is ignored as a death or plot cue.
@@ -47,7 +49,7 @@ High-signal patterns can short-circuit to blur or hard-allow (e.g. relationship 
 
 ### Verdict cache
 
-- `evalCache` in `chrome.storage.local`, keyed in part by detector version.
+- `evalCache` in `chrome.storage.local`, keyed in part by detector version and the story graphs of the matched titles.
 - Capped at 2,000 verdicts; past that the oldest are evicted down to 1,500 (`cachedAt` on each entry).
 - After pulling rule changes, clear cache (below) or expect mixed old/new behavior until entries are evicted.
 

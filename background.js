@@ -1413,12 +1413,35 @@ Return a JSON object with exactly these keys:
   return parseStoryGraph(parsed);
 }
 
+let showContextsWrite = Promise.resolve();
+
+/**
+ * Story graphs share one storage key and take many seconds to build, so each change
+ * re-reads the latest copy and waits its turn. Otherwise two adds overwrite each other.
+ * `change` can return false to leave storage untouched.
+ */
+function updateShowContexts(change) {
+  const write = showContextsWrite.then(async () => {
+    const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY]);
+    const showContexts = local[SHOW_CONTEXTS_KEY] || {};
+    if (change(showContexts) !== false) {
+      await chrome.storage.local.set({ [SHOW_CONTEXTS_KEY]: showContexts });
+    }
+    return showContexts;
+  });
+  showContextsWrite = write.catch(() => {});
+  return write;
+}
+
+function hasStoryGraph(showContext) {
+  return Boolean(showContext?.key_characters?.length || showContext?.character_deaths?.length);
+}
+
 async function handleShowAdded(showName, tmdbSelection = null) {
   debugLog(`${LOG_PREFIX} SHOW_ADDED received`, { showName });
-  const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY]);
-  const showContexts = local[SHOW_CONTEXTS_KEY] || {};
   let context;
-  let usedFallback = false;
+  // True when any part of the story graph could not be built.
+  let incomplete = false;
   let tmdbContext = null;
 
   try {
@@ -1449,6 +1472,7 @@ async function handleShowAdded(showName, tmdbSelection = null) {
         cappedSeasons.map((n, i) =>
           learnShowContext(showName, tmdbContext, n, wikiResults[i] || null).catch((err) => {
             console.warn(`${LOG_PREFIX} Season ${n} context failed`, { err });
+            incomplete = true;
             return createFallbackContext();
           })
         )
@@ -1466,17 +1490,30 @@ async function handleShowAdded(showName, tmdbSelection = null) {
   } catch (error) {
     console.error(`${LOG_PREFIX} Context fetch failed, using fallback`, { showName, error });
     context = createFallbackContext();
-    usedFallback = true;
+    incomplete = true;
   }
 
-  showContexts[showName] = context;
   // Store TMDB character/actor names directly so Tier 1 can match on them
   // regardless of what the story graph includes.
   if (tmdbContext) {
-    showContexts[showName].tmdb_character_names = tmdbContext.characterNames || [];
-    showContexts[showName].tmdb_actor_names = tmdbContext.actorNames || [];
+    context.tmdb_character_names = tmdbContext.characterNames || [];
+    context.tmdb_actor_names = tmdbContext.actorNames || [];
+  } else if (tmdbSelection?.id) {
+    incomplete = true;
   }
-  await chrome.storage.local.set({ [SHOW_CONTEXTS_KEY]: showContexts });
+  await updateShowContexts((showContexts) => {
+    // A failed, partial or empty rebuild must not replace a graph that already works.
+    if (hasStoryGraph(showContexts[showName]) && (incomplete || !hasStoryGraph(context))) {
+      incomplete = true;
+      return false;
+    }
+    // TMDB sent no cast this time: keep the names we already had.
+    ["tmdb_character_names", "tmdb_actor_names"].forEach((key) => {
+      const known = showContexts[showName]?.[key];
+      if (!context[key]?.length && known?.length) context[key] = known;
+    });
+    showContexts[showName] = context;
+  });
   debugLog(`${LOG_PREFIX} SHOW_ADDED stored story graph`, {
     showName,
     key_characters: context.key_characters.length,
@@ -1486,17 +1523,16 @@ async function handleShowAdded(showName, tmdbSelection = null) {
     outcomes: context.outcomes.length,
     safe_topics: context.safe_topics.length,
     tmdbGrounded: Boolean(tmdbContext),
-    usedFallback,
+    incomplete,
   });
-  return { showName, context, tmdbGrounded: Boolean(tmdbContext), usedFallback };
+  return { showName, tmdbGrounded: Boolean(tmdbContext), incomplete };
 }
 
 async function handleShowRemoved(showName) {
   debugLog(`${LOG_PREFIX} SHOW_REMOVED received`, { showName });
-  const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY]);
-  const showContexts = local[SHOW_CONTEXTS_KEY] || {};
-  delete showContexts[showName];
-  await chrome.storage.local.set({ [SHOW_CONTEXTS_KEY]: showContexts });
+  const showContexts = await updateShowContexts((contexts) => {
+    delete contexts[showName];
+  });
   debugLog(`${LOG_PREFIX} SHOW_REMOVED stored context update`, {
     showName,
     remainingShows: Object.keys(showContexts).length,
@@ -1619,32 +1655,72 @@ function sentenceStatesNamedDeath(sentence, victims) {
   );
 }
 
-function extractContextTerms(showContext, showName = "") {
+function extractContextTerms(showContext) {
   if (!showContext || typeof showContext !== "object") return [];
 
   // LLM-generated key_characters covers all seasons; TMDB cast is a billing-order fallback.
-  const llmCharacters = normalizeList(showContext.key_characters);
-  const tmdbCharacters = normalizeList(showContext.tmdb_character_names);
-  const tmdbActors = normalizeList(showContext.tmdb_actor_names);
-  const terms = [...llmCharacters, ...tmdbCharacters, ...tmdbActors];
-
-  const normalizedShowName = String(showName || "").trim();
-  if (normalizedShowName) terms.push(normalizedShowName);
-
   // Do NOT split character_deaths / event_facts / outcomes / relationships into
   // loose words for Tier 1. That surfaced generic English ("mother", "health",
   // "killed", "family") and matched unrelated Reddit posts, then the LLM blurred them.
-  // Tier 1 stays anchored to explicit names: key_characters + TMDB + show title
-  // (plus word splits of those multi-word names in tier1AnalyzeShow).
+  // Tier 1 stays anchored to explicit names: key_characters + TMDB (plus word splits of
+  // those multi-word names in tier1AnalyzeShow) + the show title (matchTitle).
+  return normalizeList([
+    ...normalizeList(showContext.key_characters),
+    ...normalizeList(showContext.tmdb_character_names),
+    ...normalizeList(showContext.tmdb_actor_names),
+  ]);
+}
 
-  const normalized = normalizeList(terms);
-  return normalized.length ? normalized : normalizedShowName ? [normalizedShowName] : [];
+/** Words of a name distinctive enough to match on their own. */
+function distinctiveTokens(name) {
+  return name
+    .split(/\s+/)
+    .map((token) => token.replace(/[^\w']/g, "").replace(/(?:'s|’s)$/i, ""))
+    .filter((token) => token.length >= 4 && !TIER1_TOKEN_BLOCKLIST.has(token));
+}
+
+/**
+ * Whether the text names this title. Titles match as whole phrases, never word by word:
+ * "last" is not "The Last of Us". People also shorten titles, so a few short forms count too.
+ * `terms` is evidence for a hard-block, so only the title as written adds any. Short forms can be
+ * everyday phrases ("brand new day"): they only bring the text to the LLM.
+ */
+function matchTitle(text, showName) {
+  const plain = (value) => String(value || "").toLowerCase().replace(/’/g, "'").normalize("NFD").replace(/\p{M}/gu, "");
+  const spaced = (value) => ` ${normalizeForMatch(value).replace(/\band\b/g, " ").replace(/\s+/g, " ").trim()} `;
+  // "Spider-Man", "Grey's" and "S.H.I.E.L.D." are also written "Spiderman", "Greys" and "SHIELD".
+  const joined = (value) => spaced(value.replace(/[-'.*·;]/g, ""));
+  const title = plain(showName).trim();
+  const spacedText = spaced(plain(text));
+  const joinedText = joined(plain(text));
+  // A lone short or generic word ("It", "Show") says nothing about the title.
+  const isUsable = (phrase) =>
+    phrase.trim().includes(" ") || (phrase.trim().length >= 4 && !TIER1_TOKEN_BLOCKLIST.has(phrase.trim()));
+  const isNamed = (phrase) =>
+    (isUsable(spaced(phrase)) && spacedText.includes(spaced(phrase))) ||
+    (isUsable(joined(phrase)) && joinedText.includes(joined(phrase)));
+
+  if (title && spacedText.includes(spaced(title)) && isUsable(spaced(title))) {
+    return { isMentioned: true, terms: title.includes(" ") ? [title, ...distinctiveTokens(title)] : [title] };
+  }
+
+  const withoutSequel = (value) => value.replace(/\s+(?:part\s+\w+|\d+|i{2,3}|iv|vi{0,3}|ix|x)$/, "");
+  // "Last of Us" and "Mandalorian" are clear without "The"; "bear" and "boys" are not.
+  const withoutThe = (value) => value.replace(/^the\s+(?=\S+\s|\S{7})/, "");
+  const [main, ...subtitles] = wikiShortName(title).split(/:\s+|\s+[-–—]\s+/);
+  const clearSubtitles = subtitles
+    .filter((part) => !/^(?:part|chapter|episode|season|volume|vol\.?|book)\s+\S+$/.test(part))
+    .map(withoutSequel)
+    // Short ones such as "For Good" are everyday phrases.
+    .filter((part) => !part.includes(" ") || part.length >= 10);
+  const shortForms = [wikiShortName(title), withoutSequel(main), ...clearSubtitles].map(withoutThe);
+  return { isMentioned: [title, ...shortForms].some(isNamed), terms: [] };
 }
 
 function tier1AnalyzeShow(textToAnalyze, showContext, showName = "") {
   const normalizedText = normalizeForMatch(textToAnalyze);
-  const entities = extractContextTerms(showContext, showName);
-  const matchedTerms = [];
+  const entities = extractContextTerms(showContext);
+  const { isMentioned, terms: matchedTerms } = matchTitle(textToAnalyze, showName);
 
   entities.forEach((entity) => {
     const full = String(entity || "").toLowerCase().trim();
@@ -1655,12 +1731,7 @@ function tier1AnalyzeShow(textToAnalyze, showContext, showName = "") {
       matchedTerms.push(full);
     }
 
-    const tokens = full
-      .split(/\s+/)
-      .map((token) => token.replace(/[^\w']/g, "").replace(/(?:'s|’s)$/i, ""))
-      .filter((token) => token.length >= 4 && !TIER1_TOKEN_BLOCKLIST.has(token));
-
-    tokens.forEach((token) => {
+    distinctiveTokens(full).forEach((token) => {
       const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const regex = new RegExp(`(^|\\W)${escaped}(?:['’]s)?(?=$|\\W)`, "i");
       if (regex.test(normalizedText)) matchedTerms.push(token);
@@ -1675,7 +1746,7 @@ function tier1AnalyzeShow(textToAnalyze, showContext, showName = "") {
   }
 
   return {
-    isMatch: matchedTerms.length > 0,
+    isMatch: isMentioned || matchedTerms.length > 0,
     matchedTerms,
     matchedCount: matchedTerms.length,
   };
@@ -2256,10 +2327,13 @@ async function handleSemanticCheck(
       });
     }
 
+    // Part of the key, so a verdict made before a story graph was built or rebuilt is not reused.
+    const judgedShows = [...matchedShows].sort();
+    const graphHash = hashText(JSON.stringify(judgedShows.map((showName) => showContexts[showName] || null)));
     const cacheKey = hashText(
       `${DETECTOR_VERSION}::${evaluationText}::${evalCachePageBucket(pageUrl)}::${normalizeForMatch(
         sectionHint
-      )}::${containerTag}::${normalizeForMatch(precedingTrim.slice(0, 480))}::${[...matchedShows].sort().join("|")}`
+      )}::${containerTag}::${normalizeForMatch(precedingTrim.slice(0, 480))}::${judgedShows.join("|")}::${graphHash}`
     );
     if (evalCache[cacheKey] && typeof evalCache[cacheKey] === "object") {
       debugLog(`${LOG_PREFIX} SEMANTIC_CHECK cache-hit`, {
