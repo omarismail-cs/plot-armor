@@ -29,10 +29,14 @@ function openAiReply(graph) {
 /** `openAi(body)` returns the response for each OpenAI call; `seasons` makes TMDB describe a TV show. */
 function loadBackground({ local = {}, openAi, seasons = 0 }) {
   Object.assign(local, { OPENAI_API_KEY: "test", TMDB_READ_ACCESS_TOKEN: "test" });
+  let writes = 0;
   const area = (store) => ({
     get: async (keys) =>
       structuredClone(Object.fromEntries([].concat(keys).filter((k) => k in store).map((k) => [k, store[k]]))),
-    set: async (values) => void Object.assign(store, structuredClone(values)),
+    set: async (values) => {
+      if (values.showContexts) writes += 1;
+      Object.assign(store, structuredClone(values));
+    },
   });
   const tv = {
     id: 1,
@@ -59,7 +63,7 @@ function loadBackground({ local = {}, openAi, seasons = 0 }) {
   };
   vm.createContext(sandbox);
   vm.runInContext(`${readSource("background.js")};globalThis.api = { handleShowAdded, handleShowRemoved, handleSemanticCheck };`, sandbox);
-  return { ...sandbox.api, local };
+  return { ...sandbox.api, local, graphWrites: () => writes };
 }
 
 const serverError = { ok: false, status: 500, text: async () => "down" };
@@ -91,7 +95,18 @@ test("a failed re-add keeps the existing story graph and reports it", async () =
   const bg = loadBackground({ local: { showContexts: { Show: GOOD_GRAPH } }, openAi: async () => serverError });
   const result = await bg.handleShowAdded("Show");
   assert.equal(result.incomplete, true);
+  assert.equal(bg.graphWrites(), 0, "nothing is written when the old graph is kept");
   assert.deepEqual(bg.local.showContexts.Show.character_deaths, GOOD_GRAPH.character_deaths);
+});
+
+test("a re-add without TMDB data keeps the known cast names", async () => {
+  const bg = loadBackground({
+    local: { showContexts: { Show: { key_characters: [], character_deaths: [], tmdb_character_names: ["Doctor Doom"] } } },
+    openAi: async () => openAiReply(GOOD_GRAPH),
+  });
+  await bg.handleShowAdded("Show", { id: 1, mediaType: "movie" });
+  assert.deepEqual([...bg.local.showContexts.Show.tmdb_character_names], ["Doctor Doom"]);
+  assert.deepEqual([...bg.local.showContexts.Show.key_characters], GOOD_GRAPH.key_characters);
 });
 
 test("a re-add where one season fails keeps the existing story graph and reports it", async () => {
@@ -138,6 +153,55 @@ test("a verdict from before the story graph was ready is not reused", async () =
   bg.local.showContexts = { Severance: { key_characters: ["Mark Scout"], character_deaths: [] } };
   await check();
   assert.equal(judged, 2, "new graph: the post is judged again");
+});
+
+/** Titles sent to the AI for one post, when no title has a story graph yet. */
+async function judgedTitles(text, shows, showContexts = {}) {
+  const judged = [];
+  const bg = loadBackground({
+    local: { showContexts },
+    openAi: async (body) => {
+      judged.push(body.messages[0].content.match(/media title: "([^"]+)"/)[1]);
+      return openAiReply({ isSpoiler: false, confidence: 0.1 });
+    },
+  });
+  const verdict = await bg.handleSemanticCheck(text, "", "", "P", "", shows);
+  return { judged, isSpoiler: verdict.isSpoiler };
+}
+
+test("one common word from a title does not count as the title", async () => {
+  const posts = [
+    ["Last week I finally finished building my new PC and it runs so quietly.", "The Last of Us"],
+    ["Last night I watched that movie and loved the villain origin story.", "The Last of Us"],
+    ["This board game took us four hours and I would happily play again.", "Game of Thrones"],
+    ["My new running shoes from this brand hurt after a couple of miles.", "Spider-Man: Brand New Day"],
+    ["The second part of the recipe was harder, but part two of the video helped.", "Dune: Part Two"],
+  ];
+  for (const [text, show] of posts) {
+    for (const contexts of [{}, { [show]: GOOD_GRAPH }]) {
+      assert.deepEqual(await judgedTitles(text, [show], contexts), { judged: [], isSpoiler: false }, `${show}: ${text}`);
+    }
+  }
+});
+
+test("a title is still recognised however people write it", async () => {
+  const posts = [
+    ["Everyone at work keeps talking about The Last of Us and I am behind.", "The Last of Us"],
+    ["So Spiderman turns up at the end and everyone in the room gasped.", "Spider-Man: Brand New Day"],
+    ["Doomsday had the whole room gasping by the time it was over.", "Avengers: Doomsday"],
+    ["I am three seasons into Greys Anatomy and that ending hurt.", "Grey's Anatomy"],
+    ["Deadpool and Wolverine had the whole room gasping at the end.", "Deadpool & Wolverine"],
+    ["Severance had the whole room gasping by the time it was over.", "Severance"],
+  ];
+  for (const [text, show] of posts) {
+    assert.deepEqual((await judgedTitles(text, [show])).judged, [show], `${show}: ${text}`);
+  }
+});
+
+test("a common word from one title does not hide a labelled spoiler for another", async () => {
+  const shows = ["The Last of Us", "Severance"];
+  const { judged } = await judgedTitles("Huge spoiler for the last episode: Helly is actually an Eagan!", shows);
+  assert.deepEqual(judged.sort(), [...shows].sort());
 });
 
 test("a successful re-add replaces the old story graph", async () => {

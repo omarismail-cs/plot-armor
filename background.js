@@ -1507,6 +1507,11 @@ async function handleShowAdded(showName, tmdbSelection = null) {
       incomplete = true;
       return false;
     }
+    // Without a TMDB answer, keep the cast names we already had.
+    if (!tmdbContext) {
+      const { tmdb_character_names, tmdb_actor_names } = showContexts[showName] || {};
+      Object.assign(context, { tmdb_character_names, tmdb_actor_names });
+    }
     showContexts[showName] = context;
   });
   debugLog(`${LOG_PREFIX} SHOW_ADDED stored story graph`, {
@@ -1650,33 +1655,67 @@ function sentenceStatesNamedDeath(sentence, victims) {
   );
 }
 
-function extractContextTerms(showContext, showName = "") {
-  // No story graph yet (still building, or a synced second device): the title itself still counts.
-  if (!showContext || typeof showContext !== "object") return normalizeList([showName]);
+function extractContextTerms(showContext) {
+  if (!showContext || typeof showContext !== "object") return [];
 
   // LLM-generated key_characters covers all seasons; TMDB cast is a billing-order fallback.
-  const llmCharacters = normalizeList(showContext.key_characters);
-  const tmdbCharacters = normalizeList(showContext.tmdb_character_names);
-  const tmdbActors = normalizeList(showContext.tmdb_actor_names);
-  const terms = [...llmCharacters, ...tmdbCharacters, ...tmdbActors];
-
-  const normalizedShowName = String(showName || "").trim();
-  if (normalizedShowName) terms.push(normalizedShowName);
-
   // Do NOT split character_deaths / event_facts / outcomes / relationships into
   // loose words for Tier 1. That surfaced generic English ("mother", "health",
   // "killed", "family") and matched unrelated Reddit posts, then the LLM blurred them.
-  // Tier 1 stays anchored to explicit names: key_characters + TMDB + show title
-  // (plus word splits of those multi-word names in tier1AnalyzeShow).
+  // Tier 1 stays anchored to explicit names: key_characters + TMDB (plus word splits of
+  // those multi-word names in tier1AnalyzeShow) + the show title (matchTitle).
+  return normalizeList([
+    ...normalizeList(showContext.key_characters),
+    ...normalizeList(showContext.tmdb_character_names),
+    ...normalizeList(showContext.tmdb_actor_names),
+  ]);
+}
 
-  const normalized = normalizeList(terms);
-  return normalized.length ? normalized : normalizedShowName ? [normalizedShowName] : [];
+/** Words of a name distinctive enough to match on their own. */
+function distinctiveTokens(name) {
+  return name
+    .split(/\s+/)
+    .map((token) => token.replace(/[^\w']/g, "").replace(/(?:'s|’s)$/i, ""))
+    .filter((token) => token.length >= 4 && !TIER1_TOKEN_BLOCKLIST.has(token));
+}
+
+/**
+ * Terms showing that the text names this title. Titles match as whole phrases, never word by word:
+ * "last" is not "The Last of Us". People also shorten titles, so the part before a colon, a long
+ * subtitle and the title without its sequel number count too.
+ */
+function matchTitle(text, showName) {
+  const title = String(showName || "").toLowerCase().trim();
+  const spaced = (value) => ` ${normalizeForMatch(value).replace(/\band\b/g, " ").replace(/\s+/g, " ").trim()} `;
+  // "Spider-Man" and "Grey's" are also written "Spiderman" and "Greys".
+  const joined = (value) => spaced(value.replace(/[-'’]/g, ""));
+  const spacedText = spaced(text);
+  const joinedText = joined(String(text || ""));
+  const isNamed = (phrase) => {
+    const normalized = spaced(phrase);
+    const word = normalized.trim();
+    // A lone short or generic word ("It", "Show") says nothing about the title.
+    if (!word.includes(" ") && (word.length < 4 || TIER1_TOKEN_BLOCKLIST.has(word))) return false;
+    return spacedText.includes(normalized) || joinedText.includes(joined(phrase));
+  };
+
+  if (isNamed(title)) {
+    // Only the exact multi-word title counts as strong evidence (several terms) for a hard-block.
+    const isExact = title.includes(" ") && normalizeForMatch(text).includes(normalizeForMatch(title));
+    return isExact ? [title, ...distinctiveTokens(title)] : [title];
+  }
+
+  const withoutSequel = (value) => value.replace(/\s+(?:part\s+\w+|\d+|i{2,3}|iv|vi{0,3})$/, "");
+  const [main, ...subtitles] = title.split(/:\s+|\s+[-–—]\s+/);
+  // Short subtitles such as "Part Two" or "For Good" are everyday phrases.
+  const shortForms = [withoutSequel(main), ...subtitles.filter((part) => !part.includes(" ") || part.length >= 10)];
+  return shortForms.filter(isNamed);
 }
 
 function tier1AnalyzeShow(textToAnalyze, showContext, showName = "") {
   const normalizedText = normalizeForMatch(textToAnalyze);
-  const entities = extractContextTerms(showContext, showName);
-  const matchedTerms = [];
+  const entities = extractContextTerms(showContext);
+  const matchedTerms = matchTitle(textToAnalyze, showName);
 
   entities.forEach((entity) => {
     const full = String(entity || "").toLowerCase().trim();
@@ -1687,12 +1726,7 @@ function tier1AnalyzeShow(textToAnalyze, showContext, showName = "") {
       matchedTerms.push(full);
     }
 
-    const tokens = full
-      .split(/\s+/)
-      .map((token) => token.replace(/[^\w']/g, "").replace(/(?:'s|’s)$/i, ""))
-      .filter((token) => token.length >= 4 && !TIER1_TOKEN_BLOCKLIST.has(token));
-
-    tokens.forEach((token) => {
+    distinctiveTokens(full).forEach((token) => {
       const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const regex = new RegExp(`(^|\\W)${escaped}(?:['’]s)?(?=$|\\W)`, "i");
       if (regex.test(normalizedText)) matchedTerms.push(token);
@@ -2289,11 +2323,12 @@ async function handleSemanticCheck(
     }
 
     // Part of the key, so a verdict made before a story graph was built or rebuilt is not reused.
-    const graphHash = hashText(JSON.stringify([...matchedShows].sort().map((showName) => showContexts[showName] || null)));
+    const judgedShows = [...matchedShows].sort();
+    const graphHash = hashText(JSON.stringify(judgedShows.map((showName) => showContexts[showName] || null)));
     const cacheKey = hashText(
       `${DETECTOR_VERSION}::${evaluationText}::${evalCachePageBucket(pageUrl)}::${normalizeForMatch(
         sectionHint
-      )}::${containerTag}::${normalizeForMatch(precedingTrim.slice(0, 480))}::${[...matchedShows].sort().join("|")}::${graphHash}`
+      )}::${containerTag}::${normalizeForMatch(precedingTrim.slice(0, 480))}::${judgedShows.join("|")}::${graphHash}`
     );
     if (evalCache[cacheKey] && typeof evalCache[cacheKey] === "object") {
       debugLog(`${LOG_PREFIX} SEMANTIC_CHECK cache-hit`, {
