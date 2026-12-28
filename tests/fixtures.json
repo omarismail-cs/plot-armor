@@ -832,7 +832,7 @@
     "protectedShows": [
       "Game of Thrones"
     ],
-    "text": "Saw that episode on an IMAX screen and I was a mess when Hodor dies holding the door.",
+    "text": "Saw that episode on an IMAX screen and I was a mess when Hodor died holding the door.",
     "expectedSpoiler": true,
     "containerTag": "SHREDDIT-COMMENT",
     "showContexts": {
@@ -877,6 +877,86 @@
       "Succession"
     ],
     "text": "Deadpool & Wolverine's $200M opening weekend kills Logan's R-rated box office record worldwide.",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Succession": {
+        "key_characters": [
+          "Logan Roy",
+          "Kendall Roy"
+        ],
+        "character_deaths": [
+          "Logan dies on the plane."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-087",
+    "protectedShows": [
+      "The Man in the High Castle"
+    ],
+    "text": "Does anyone know if Dr. John Smith died or just retired? He was my dentist in Leeds for years.",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "The Man in the High Castle": {
+        "key_characters": [
+          "John Smith",
+          "Juliana Crain"
+        ],
+        "character_deaths": [
+          "John Smith dies by suicide after the portal attack."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-088",
+    "protectedShows": [
+      "Watchmen"
+    ],
+    "text": "Saw it in IMAX. Dr. Manhattan is executed.",
+    "expectedSpoiler": true,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Watchmen": {
+        "key_characters": [
+          "Dr. Manhattan",
+          "Rorschach"
+        ],
+        "character_deaths": [
+          "Dr. Manhattan is killed by Lady Trieu's machine."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-089",
+    "protectedShows": [
+      "WandaVision"
+    ],
+    "text": "The Sony deal with Marvel kills Vision's solo movie and Wanda's trilogy.",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "WandaVision": {
+        "key_characters": [
+          "Vision",
+          "Wanda Maximoff"
+        ],
+        "character_deaths": [
+          "Vision is killed by Thanos."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-090",
+    "protectedShows": [
+      "Succession"
+    ],
+    "text": "We hit 5,000+ users via word of mouth, no ads, and our new pricing killed Logan and Kendall's competing SaaS. Please let me know what you think in the comments.",
     "expectedSpoiler": false,
     "containerTag": "SHREDDIT-COMMENT",
     "showContexts": {

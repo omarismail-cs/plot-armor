@@ -27,7 +27,7 @@ Current detector: `DETECTOR_VERSION` in `background.js` (cache keys include this
 - Fast entity and story-graph matching.
 - Scan uses **main text + optional preceding context** so pronoun-only lines can inherit names from the line before.
 - Hard-allow rules must match the **main text**. The preceding text can only veto them, so a neighbouring comment cannot mark a post as safe.
-- **Death victims** are derived from the story graph's `character_deaths` sentences (`getDeathVictims`). An explicit statement that a victim dies (`Ray Nadeem is executed`, `the death of X`, `Y kills X`) **hard-blocks** as `deterministic-named-death` with no LLM call, before any hard-allow rule runs. A one-word name (`Logan`) is too ambiguous for that, so it skips the hard-allow rules and goes to the LLM instead; hedged phrasing (`if X dies`, `almost killed`) does not. A victim merely named near looser death wording raises the risk score and stops the review / casting / low-risk-section hard-allows, so that text goes to the LLM. Figurative `kills it` / `killing it` is ignored as a death or plot cue.
+- **Death victims** are derived from the story graph's `character_deaths` sentences (`getDeathVictims`). An explicit statement that a victim dies (`Ray Nadeem is executed`, `the death of X`, `Y kills X`) **hard-blocks** as `deterministic-named-death` with no LLM call, before any hard-allow rule runs. A one-word name (`Logan`) is too ambiguous for that, so it skips the hard-allow and hard-block rules and goes to the LLM instead; hedged phrasing (`if X dies`, `almost killed`) does not. A victim merely named near looser death wording raises the risk score and stops the review / casting / low-risk-section hard-allows, so that text goes to the LLM. Figurative `kills it` / `killing it` is ignored as a death or plot cue.
 
 ### Escalation to Tier 2 (LLM)
 
@@ -102,7 +102,7 @@ chrome.storage.local.set({ evalCache: {} });
 chrome.storage.local.set({ showContexts: {} });
 ```
 
-## Fixture regression (86 cases)
+## Fixture regression (90 cases)
 
 Fixed inputs in `tests/fixtures.json`. A case may carry its own `showContexts` (show name → story graph) to test graph-dependent rules; those run in the command-line runner only.
 

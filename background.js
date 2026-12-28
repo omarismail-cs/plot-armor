@@ -1607,6 +1607,10 @@ const EXPLICIT_DEATH_WORD_REGEX =
   /\b(?:executed|executes|execution|killed|kills|murdered|murders|murder|slain|assassinated|assassinates|assassination|beheaded|dies|died|death)\b/i;
 const EXPLICIT_DEATH_HEDGE_REGEX = /\b(?:not|never|almost|nearly|isn|wasn|doesn|didn|if|whether|maybe|might|could)\b/;
 
+/** A sentence end or line break, but not the dot in "Dr. Manhattan", "J. Jonah Jameson" or "e.g. this". */
+const SENTENCE_BREAK_REGEX =
+  /(?<=[.!?])(?<!\b(?:dr|mrs?|ms|prof|sgt|lt|capt|col|gen|rev|st|jr|sr|vs|[a-z])\.)\s+|\n+/i;
+
 /**
  * A known victim stated to die in so many words ("Ray Nadeem is executed",
  * "the death of Ben Urich"). Unambiguous, so it can hard-block without the LLM.
@@ -1616,7 +1620,7 @@ const EXPLICIT_DEATH_HEDGE_REGEX = /\b(?:not|never|almost|nearly|isn|wasn|doesn|
 function hasExplicitNamedDeath(text, victims) {
   // One sentence at a time, so "I could not believe it. Ned Stark is executed" is not read as hedged.
   return String(text || "")
-    .split(/(?<=[.!?])\s+|\n+/)
+    .split(SENTENCE_BREAK_REGEX)
     .some((sentence) => sentenceStatesNamedDeath(sentence, victims));
 }
 
@@ -2271,7 +2275,7 @@ async function handleSemanticCheck(
       });
     }
 
-    if (signals.hardBlock.matched) {
+    if (signals.hardBlock.matched && !possibleDeathShow) {
       return finishCheck({
         isSpoiler: true,
         confidence: 0.95,
