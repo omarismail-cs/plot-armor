@@ -4,7 +4,7 @@ const LOG_PREFIX = "[Plot Armor background]";
 const DEBUG = false;
 const SPOILER_CONFIDENCE_THRESHOLD = 0.58;
 const MIN_CONFIDENCE_FLOOR = 0.4;
-const DETECTOR_VERSION = "v15.17";
+const DETECTOR_VERSION = "v15.18";
 
 // --- False-positive feedback → Supabase ingest (URL + secret from gitignored .env only) ---
 const FALSE_POSITIVE_INGEST_URL_KEY = "FALSE_POSITIVE_INGEST_URL";
@@ -1571,7 +1571,14 @@ function getDeathVictims(showContext) {
   return [...victims, ...legacy].filter((aliases) => aliases[0]);
 }
 
+/** Every verb and noun hasExplicitNamedDeath looks for; lets posts without one skip the victim lookup. */
+const EXPLICIT_DEATH_WORD_REGEX =
+  /\b(?:executed|executes|execution|killed|kills|murdered|murders|murder|slain|assassinated|assassinates|assassination|beheaded|dies|died|death)\b/i;
 const EXPLICIT_DEATH_HEDGE_REGEX = /\b(?:not|never|almost|nearly|isn|wasn|doesn|didn|if|whether|maybe|might|could)\b/;
+
+/** A sentence end or line break, but not the dot in "Dr. Manhattan", "J. Jonah Jameson" or "e.g. this". */
+const SENTENCE_BREAK_REGEX =
+  /(?<=[.!?])(?<!\b(?:dr|mrs?|ms|prof|sgt|lt|capt|col|gen|rev|st|jr|sr|vs|[a-z])\.)\s+|\n+/i;
 
 /**
  * A known victim stated to die in so many words ("Ray Nadeem is executed",
@@ -1580,9 +1587,17 @@ const EXPLICIT_DEATH_HEDGE_REGEX = /\b(?:not|never|almost|nearly|isn|wasn|doesn|
  * is left to the semantic judge.
  */
 function hasExplicitNamedDeath(text, victims) {
-  const padded = ` ${normalizeForMatch(text)} `;
+  // One sentence at a time, so "I could not believe it. Ned Stark is executed" is not read as hedged.
+  return String(text || "")
+    .split(SENTENCE_BREAK_REGEX)
+    .some((sentence) => sentenceStatesNamedDeath(sentence, victims));
+}
+
+function sentenceStatesNamedDeath(sentence, victims) {
+  const padded = ` ${normalizeForMatch(sentence)} `;
   return victims.some((aliases) =>
     aliases.some((name) => {
+      if (!padded.includes(` ${name} `)) return false;
       // Aliases are already normalized to [a-z0-9_ ], so they are regex-safe.
       const patterns = [
         new RegExp(
@@ -1890,11 +1905,6 @@ function computeDeterministicSignals({
     return makeDeterministicHardAllow("deterministic-box-office", riskScore);
   }
 
-  // Checks the full post too: the highest-risk snippet may not be the sentence with the death.
-  if (hasExplicitNamedDeath(text, deathVictims) || hasExplicitNamedDeath(fullText, deathVictims)) {
-    return makeDeterministicHardBlock("deterministic-named-death", riskScore, 0.85);
-  }
-
   if (
     hasRelationshipReveal &&
     strongestTier1MatchCount >= 1 &&
@@ -2082,17 +2092,10 @@ async function handleSemanticCheck(
       return finishCheck({ isSpoiler: false, reason: "empty-text" }, { countable: false });
     }
 
-    if (isDeterministicNonFictionSnippet(text)) {
-      return hardAllow("deterministic-nonfiction-copy", "tier0-hard-allow", 0.02);
-    }
-
-    // Tier 0 + Tier 1 scans include preceding context so pronoun-only snippets
-    // still inherit entity hits. The LLM still receives preceding separately.
+    // Tier 1 matching includes preceding context so pronoun-only snippets still
+    // inherit entity hits. The LLM still receives preceding separately.
     const precedingTrim = String(precedingContext || "").trim();
     const scanScope = [precedingTrim, text].filter(Boolean).join("\n\n");
-
-    if (canHardAllowSportsCommentary(scanScope)) return hardAllow("deterministic-sports-commentary");
-    if (canHardAllowProductionExhibition(scanScope)) return hardAllow("deterministic-production-exhibition");
 
     const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY]);
     const showContexts = local[SHOW_CONTEXTS_KEY] || {};
@@ -2115,16 +2118,50 @@ async function handleSemanticCheck(
       return finishCheck({ isSpoiler: false, reason: "no-active-shows" }, { countable: false });
     }
 
-    if (canHardAllowCareerAdvice(scanScope, protectedShows)) return hardAllow("deterministic-career-advice");
-    if (canHardAllowGamingMmoPost(scanScope, protectedShows)) return hardAllow("deterministic-gaming-mmo");
-    if (canHardAllowPromoTrailer(scanScope, protectedShows)) return hardAllow("deterministic-promo-trailer");
-    if (isFranchiseBusinessMetaContext(scanScope)) return hardAllow("deterministic-franchise-business-meta");
+    // Runs before every hard-allow: words like "IMAX" or "opening weekend" must not hide a stated death.
+    const findNamedDeathShow = (isUsableName) =>
+      EXPLICIT_DEATH_WORD_REGEX.test(text) &&
+      protectedShows.find((showName) =>
+        hasExplicitNamedDeath(
+          text,
+          getDeathVictims(showContexts[showName]).map((aliases) => aliases.filter(isUsableName))
+        )
+      );
+    const namedDeathShow = findNamedDeathShow((name) => name.includes(" "));
+    if (namedDeathShow) {
+      return finishCheck({
+        isSpoiler: true,
+        confidence: 0.95,
+        reason: "deterministic-named-death",
+        matchedShow: namedDeathShow,
+        source: "tier1-hard-block",
+        sectionHint,
+        containerTag,
+      });
+    }
+
+    // A one-word name is ambiguous ("Logan dies" vs "kills Logan's box office record"),
+    // so neither block nor hard-allow it: the LLM decides.
+    const possibleDeathShow = findNamedDeathShow((name) => !name.includes(" "));
+
+    // The post itself must look safe. Preceding text can veto that but never cause it,
+    // so a neighbouring comment cannot mark this one as safe.
+    const isSafe = (rule) => !possibleDeathShow && rule(text, protectedShows) && rule(scanScope, protectedShows);
+    if (isSafe(isDeterministicNonFictionSnippet)) {
+      return hardAllow("deterministic-nonfiction-copy", "tier0-hard-allow", 0.02);
+    }
+    if (isSafe((scope) => canHardAllowSportsCommentary(scope))) return hardAllow("deterministic-sports-commentary");
+    if (isSafe(canHardAllowProductionExhibition)) return hardAllow("deterministic-production-exhibition");
+    if (isSafe(canHardAllowCareerAdvice)) return hardAllow("deterministic-career-advice");
+    if (isSafe(canHardAllowGamingMmoPost)) return hardAllow("deterministic-gaming-mmo");
+    if (isSafe(canHardAllowPromoTrailer)) return hardAllow("deterministic-promo-trailer");
+    if (isSafe(isFranchiseBusinessMetaContext)) return hardAllow("deterministic-franchise-business-meta");
 
     const tier1ByShow = {};
     const matchedShows = protectedShows.filter((showName) => {
       const analysis = tier1AnalyzeShow(scanScope, showContexts[showName], showName);
       tier1ByShow[showName] = analysis;
-      return analysis.isMatch;
+      return analysis.isMatch || showName === possibleDeathShow;
     });
     debugLog(`${LOG_PREFIX} SEMANTIC_CHECK tier1 result`, {
       textLength: text.length,
@@ -2132,10 +2169,10 @@ async function handleSemanticCheck(
       matchedShows,
     });
 
-    if (canHardAllowBoxOfficeDiscussion(text)) {
+    if (!possibleDeathShow && canHardAllowBoxOfficeDiscussion(text)) {
       return hardAllow("deterministic-box-office", "tier1-hard-allow");
     }
-    if (canHardAllowUnrelatedPersonalPost(text, protectedShows)) {
+    if (!possibleDeathShow && canHardAllowUnrelatedPersonalPost(text, protectedShows)) {
       return hardAllow("deterministic-unrelated-personal", "tier1-hard-allow");
     }
 
@@ -2194,7 +2231,7 @@ async function handleSemanticCheck(
     });
     const dynamicThreshold = getDynamicThreshold(signals.riskScore);
 
-    if (signals.hardAllow.matched) {
+    if (signals.hardAllow.matched && !possibleDeathShow) {
       return finishCheck({
         isSpoiler: false,
         confidence: 0.05,
@@ -2206,7 +2243,7 @@ async function handleSemanticCheck(
       });
     }
 
-    if (signals.hardBlock.matched) {
+    if (signals.hardBlock.matched && !possibleDeathShow) {
       return finishCheck({
         isSpoiler: true,
         confidence: 0.95,

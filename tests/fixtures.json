@@ -554,5 +554,421 @@
         "safe_topics": ["casting", "fight choreography"]
       }
     }
+  },
+  {
+    "id": "PA-074",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "Saw the finale in IMAX last night. Ned Stark is executed on the steps in front of everyone.",
+    "expectedSpoiler": true,
+    "expectedMatchedShow": "Game of Thrones",
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Arya Stark"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": [
+          "casting"
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-075",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "Huge opening weekend numbers. Ned Stark is executed on the steps in front of everyone.",
+    "expectedSpoiler": true,
+    "expectedMatchedShow": "Game of Thrones",
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Arya Stark"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": [
+          "casting"
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-076",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "Watching on Disney+ and it is a big deal that Ned Stark is executed on the steps.",
+    "expectedSpoiler": true,
+    "expectedMatchedShow": "Game of Thrones",
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Arya Stark"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": [
+          "casting"
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-077",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "The kings fight over magic and then Ned Stark is executed on the steps in front of everyone.",
+    "expectedSpoiler": true,
+    "expectedMatchedShow": "Game of Thrones",
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Arya Stark"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": [
+          "casting"
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-078",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "Ned Stark is executed on the steps and I could not believe they did that.",
+    "precedingContext": "I watched this one in IMAX.",
+    "expectedSpoiler": true,
+    "expectedMatchedShow": "Game of Thrones",
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Arya Stark"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": [
+          "casting"
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-079",
+    "protectedShows": [
+      "Succession",
+      "Game of Thrones"
+    ],
+    "text": "Ned Stark is executed on the steps and I could not believe they did that.",
+    "expectedSpoiler": true,
+    "expectedMatchedShow": "Game of Thrones",
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Arya Stark"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": [
+          "casting"
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-080",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "Jon Snow and Arya Stark looked incredible on the IMAX screen, the picture and sound were worth the ticket.",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Arya Stark"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": [
+          "casting"
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-081",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "I watched this one in IMAX and the sound was incredible, well worth the ticket.",
+    "precedingContext": "Ned Stark is executed on the steps in front of everyone.",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Arya Stark"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders."
+        ],
+        "relationships": [],
+        "event_facts": [],
+        "outcomes": [],
+        "safe_topics": [
+          "casting"
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-082",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "Bran Stark is chosen as the new king of the Six Kingdoms in the finale while Jon Snow is exiled.",
+    "precedingContext": "I watched this one in IMAX.",
+    "expectedSpoiler": true,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Bran Stark",
+          "Hodor"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders.",
+          "Hodor is killed by wights while holding the door."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-083",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "I watched the whole first season in IMAX and really could not believe it. Ned Stark is executed on the steps in front of everyone.",
+    "expectedSpoiler": true,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Bran Stark",
+          "Hodor"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders.",
+          "Hodor is killed by wights while holding the door."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-084",
+    "protectedShows": [
+      "Game of Thrones"
+    ],
+    "text": "Saw that episode on an IMAX screen and I was a mess when Hodor died holding the door.",
+    "expectedSpoiler": true,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Game of Thrones": {
+        "key_characters": [
+          "Ned Stark",
+          "Jon Snow",
+          "Bran Stark",
+          "Hodor"
+        ],
+        "character_deaths": [
+          "Ned Stark is executed by Ilyn Payne on Joffrey's orders.",
+          "Hodor is killed by wights while holding the door."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-085",
+    "protectedShows": [
+      "The Last of Us"
+    ],
+    "text": "NFL playoffs: the Ravens O-line collapsed and the Chiefs pass rush killed Henry on every drive.",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "The Last of Us": {
+        "key_characters": [
+          "Henry",
+          "Sam",
+          "Joel Miller"
+        ],
+        "character_deaths": [
+          "Henry dies by suicide after shooting Sam."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-086",
+    "protectedShows": [
+      "Succession"
+    ],
+    "text": "Deadpool & Wolverine's $200M opening weekend kills Logan's R-rated box office record worldwide.",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Succession": {
+        "key_characters": [
+          "Logan Roy",
+          "Kendall Roy"
+        ],
+        "character_deaths": [
+          "Logan dies on the plane."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-087",
+    "protectedShows": [
+      "The Man in the High Castle"
+    ],
+    "text": "Does anyone know if Dr. John Smith died or just retired? He was my dentist in Leeds for years.",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "The Man in the High Castle": {
+        "key_characters": [
+          "John Smith",
+          "Juliana Crain"
+        ],
+        "character_deaths": [
+          "John Smith dies by suicide after the portal attack."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-088",
+    "protectedShows": [
+      "Watchmen"
+    ],
+    "text": "Saw it in IMAX. Dr. Manhattan is executed.",
+    "expectedSpoiler": true,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Watchmen": {
+        "key_characters": [
+          "Dr. Manhattan",
+          "Rorschach"
+        ],
+        "character_deaths": [
+          "Dr. Manhattan is killed by Lady Trieu's machine."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-089",
+    "protectedShows": [
+      "WandaVision"
+    ],
+    "text": "The Sony deal with Marvel kills Vision's solo movie and Wanda's trilogy.",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "WandaVision": {
+        "key_characters": [
+          "Vision",
+          "Wanda Maximoff"
+        ],
+        "character_deaths": [
+          "Vision is killed by Thanos."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-090",
+    "protectedShows": [
+      "Succession"
+    ],
+    "text": "We hit 5,000+ users via word of mouth, no ads, and our new pricing killed Logan and Kendall's competing SaaS. Please let me know what you think in the comments.",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT",
+    "showContexts": {
+      "Succession": {
+        "key_characters": [
+          "Logan Roy",
+          "Kendall Roy"
+        ],
+        "character_deaths": [
+          "Logan dies on the plane."
+        ]
+      }
+    }
   }
 ]
