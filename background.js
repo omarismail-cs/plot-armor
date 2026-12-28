@@ -1,6 +1,8 @@
 const SHOW_CONTEXTS_KEY = "showContexts";
 const EVAL_CACHE_KEY = "evalCache";
+/** Why the AI is not answering, or "" when it is. The popup shows it. */
 const PROTECTION_ISSUE_KEY = "protectionIssue";
+const JUDGE_FAILURES_KEY = "judgeFailures";
 const LOG_PREFIX = "[Plot Armor background]";
 const DEBUG = false;
 const JUDGE_TIMEOUT_MS = 20_000;
@@ -32,9 +34,9 @@ const EVAL_CACHE_TRIM_TO = 1500;
 
 let cachedIngestConfig = null;
 let lastSemanticJudgeError = "";
-/** Why the AI judge is not answering, or "" when it is. Stored so the popup can show it. */
-let protectionIssue = null;
-let judgeFailureStreak = 0;
+let healthUpdate = Promise.resolve();
+/** Goes up whenever the OpenAI key changes. */
+let keyVersion = 0;
 let metricsCache = null;
 let metricsDirty = false;
 let metricsFlushTimer = null;
@@ -845,19 +847,27 @@ function showProtectionBadge(issue) {
   chrome.action.setBadgeText({ text: issue ? "!" : "" });
 }
 
-/** Call with the error when the judge fails, and without one when it answers. */
-async function reportJudgeHealth(error = null) {
-  const issue = error ? error.issue || "unreachable" : "";
-  judgeFailureStreak = issue ? judgeFailureStreak + 1 : 0;
-  if (issue === "unreachable" && judgeFailureStreak < UNREACHABLE_FAILURES_BEFORE_WARNING) return;
-  if (protectionIssue === null) {
-    const stored = await chrome.storage.local.get([PROTECTION_ISSUE_KEY]);
-    protectionIssue ??= stored[PROTECTION_ISSUE_KEY] || "";
-  }
-  if (issue === protectionIssue) return;
-  protectionIssue = issue;
-  showProtectionBadge(issue);
-  await chrome.storage.local.set({ [PROTECTION_ISSUE_KEY]: issue });
+/**
+ * Call with the error when an OpenAI request fails, and without one when it answers.
+ * `version` is the keyVersion the request started with: a result for an old key says nothing about the new one.
+ * State lives in storage because the service worker is restarted between slow retries.
+ */
+function reportJudgeHealth(error = null, version = keyVersion) {
+  healthUpdate = healthUpdate
+    .then(async () => {
+      if (version !== keyVersion) return;
+      const stored = await chrome.storage.local.get([PROTECTION_ISSUE_KEY, JUDGE_FAILURES_KEY]);
+      const storedIssue = stored[PROTECTION_ISSUE_KEY] || "";
+      const storedFailures = stored[JUDGE_FAILURES_KEY] || 0;
+      const failures = error ? Math.min(storedFailures + 1, UNREACHABLE_FAILURES_BEFORE_WARNING) : 0;
+      let issue = error ? error.issue || "unreachable" : "";
+      if (issue === "unreachable" && failures < UNREACHABLE_FAILURES_BEFORE_WARNING) issue = storedIssue;
+      if (issue === storedIssue && failures === storedFailures) return;
+      await chrome.storage.local.set({ [PROTECTION_ISSUE_KEY]: issue, [JUDGE_FAILURES_KEY]: failures });
+      showProtectionBadge(issue);
+    })
+    .catch((updateError) => console.warn(`${LOG_PREFIX} could not store AI status`, updateError));
+  return healthUpdate;
 }
 
 async function loadFalsePositiveIngestConfig() {
@@ -1023,7 +1033,8 @@ function fetchWithTimeout(url, init = {}, timeoutMs = LOOKUP_TIMEOUT_MS) {
 async function fetchWithRetry(url, init, timeoutMs) {
   try {
     const response = await fetchWithTimeout(url, init, timeoutMs);
-    if (response.status !== 429 && !(response.status >= 500)) return response;
+    const isBusy = response.status === 429 && !(await response.clone().text()).includes("insufficient_quota");
+    if (!isBusy && !(response.status >= 500)) return response;
   } catch (error) {
     if (error?.name !== "TypeError") throw error;
   }
@@ -1033,6 +1044,9 @@ async function fetchWithRetry(url, init, timeoutMs) {
 
 async function callOpenAI(messages, temperature = 0.2, extraBody = {}, timeoutMs = STORY_GRAPH_TIMEOUT_MS) {
   const apiKey = await loadOpenAiApiKey();
+  const failAsUnreachable = (error) => {
+    throw Object.assign(error, { issue: "unreachable" });
+  };
   const response = await fetchWithRetry("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: {
@@ -1047,19 +1061,21 @@ async function callOpenAI(messages, temperature = 0.2, extraBody = {}, timeoutMs
       temperature,
       ...extraBody,
     }),
-  }, timeoutMs);
+  }, timeoutMs).catch(failAsUnreachable);
 
   if (!response.ok) {
-    const errorBody = await response.text();
+    const errorBody = await response.text().catch(failAsUnreachable);
     const issue = [401, 403].includes(response.status)
       ? "bad-key"
       : errorBody.includes("insufficient_quota")
         ? "no-credit"
-        : "unreachable";
+        : response.status === 429 || response.status >= 500
+          ? "unreachable"
+          : undefined; // Something about this one request.
     throw Object.assign(new Error(`OpenAI API error ${response.status}: ${errorBody}`), { issue });
   }
 
-  const data = await response.json();
+  const data = await response.json().catch(failAsUnreachable);
   return data?.choices?.[0]?.message?.content || "";
 }
 
@@ -1476,6 +1492,8 @@ const showRemovals = new Map();
 
 async function handleShowAdded(showName, tmdbSelection = null) {
   const removalsAtStart = showRemovals.get(showName);
+  const keyVersionAtStart = keyVersion;
+  let aiError = null;
   debugLog(`${LOG_PREFIX} SHOW_ADDED received`, { showName });
   let context;
   // True when any part of the story graph could not be built.
@@ -1511,6 +1529,7 @@ async function handleShowAdded(showName, tmdbSelection = null) {
           learnShowContext(showName, tmdbContext, n, wikiResults[i] || null).catch((err) => {
             console.warn(`${LOG_PREFIX} Season ${n} context failed`, { err });
             incomplete = true;
+            aiError ??= err;
             return createFallbackContext();
           })
         )
@@ -1529,7 +1548,9 @@ async function handleShowAdded(showName, tmdbSelection = null) {
     console.error(`${LOG_PREFIX} Context fetch failed, using fallback`, { showName, error });
     context = createFallbackContext();
     incomplete = true;
+    aiError = error;
   }
+  if (!aiError || aiError.issue) void reportJudgeHealth(aiError, keyVersionAtStart);
 
   // Store TMDB character/actor names directly so Tier 1 can match on them
   // regardless of what the story graph includes.
@@ -2393,7 +2414,8 @@ async function handleSemanticCheck(
       confidence: 0,
       reason: "semantic-no-match",
     };
-    let judgeFailed = false;
+    let judgeError = null;
+    const keyVersionAtStart = keyVersion;
 
     for (const showName of matchedShows) {
       const showContext = showContexts[showName] || createFallbackContext();
@@ -2401,7 +2423,6 @@ async function handleSemanticCheck(
         const verdict = await runSemanticJudge(showName, showContext, text, precedingContext);
         llmCalls += 1;
         lastSemanticJudgeError = "";
-        void reportJudgeHealth();
         const shouldBlur = verdict.isSpoiler && verdict.confidence >= dynamicThreshold;
         debugLog(`${LOG_PREFIX} SEMANTIC_CHECK tier2 result`, {
           showName,
@@ -2436,8 +2457,7 @@ async function handleSemanticCheck(
           };
         }
       } catch (error) {
-        judgeFailed = true;
-        void reportJudgeHealth(error);
+        judgeError = error;
         const normalizedError = normalizeUnknownError(error);
         const message = normalizedError.message || "Unknown error";
         // One log per distinct failure. A missing key otherwise prints once per post.
@@ -2445,19 +2465,24 @@ async function handleSemanticCheck(
           lastSemanticJudgeError = message;
           console.error(`${LOG_PREFIX} semantic judge failed: ${message}`);
         }
+        // The AI is out of reach for every title, so do not ask about the next one.
+        if (error?.issue) break;
       }
     }
 
     // A thrown judge used to be stored as "not a spoiler", so a cold start with no
     // key (or a 401) stuck those posts until DETECTOR_VERSION changed.
-    const judgeUnavailable = judgeFailed && llmCalls === 0;
-    if (!judgeFailed) {
+    void reportJudgeHealth(judgeError, keyVersionAtStart);
+    const judgeUnavailable = judgeError && llmCalls === 0;
+    if (!judgeError) {
       storeEvalCacheVerdict(cacheKey, finalVerdict);
     } else if (judgeUnavailable) {
       finalVerdict = { ...finalVerdict, reason: "semantic-unavailable" };
     }
     // Tells the page to check this post again later.
-    if (judgeFailed && !finalVerdict.isSpoiler) finalVerdict = { ...finalVerdict, checkFailed: true };
+    if (judgeError && !finalVerdict.isSpoiler) {
+      finalVerdict = { ...finalVerdict, checkFailed: true, issue: judgeError.issue || "" };
+    }
     debugLog(`${LOG_PREFIX} SEMANTIC_CHECK completed`, {
       cacheKey,
       verdict: finalVerdict,
@@ -2480,14 +2505,19 @@ async function handleSemanticCheck(
 }
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  // A new key gets a fresh start; the next failed check brings the warning back.
-  if (areaName === "local" && changes.OPENAI_API_KEY?.newValue) void reportJudgeHealth();
+  // A changed key gets a fresh start; the next failed check brings the warning back.
+  if (areaName !== "local" || !changes.OPENAI_API_KEY) return;
+  keyVersion += 1;
+  void reportJudgeHealth();
 });
 
 // The badge does not survive a browser restart, but the stored issue does.
-void chrome.storage.local.get([PROTECTION_ISSUE_KEY]).then((stored) => {
-  if (protectionIssue === null && stored[PROTECTION_ISSUE_KEY]) showProtectionBadge(stored[PROTECTION_ISSUE_KEY]);
-});
+healthUpdate = chrome.storage.local
+  .get([PROTECTION_ISSUE_KEY])
+  .then((stored) => showProtectionBadge(stored[PROTECTION_ISSUE_KEY]))
+  .catch(() => {});
+// Starts this worker with the browser, so the line above runs.
+chrome.runtime.onStartup.addListener(() => {});
 
 chrome.runtime.onMessage.addListener((message, sender) => {
   const { type, showName, textToAnalyze, sectionHint, containerTag, precedingContext } = message || {};

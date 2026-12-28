@@ -1541,6 +1541,10 @@ function getSectionHint(container) {
 const checksInFlight = new WeakMap();
 let recheckTimer = null;
 let recheckAttempts = 0;
+/** Goes up when a new OpenAI key is saved, so checks running with the old one do not count. */
+let openAiKeyVersion = 0;
+/** Only a new key helps, so there is no point in retrying on a timer. */
+const NEEDS_NEW_KEY = ["no-key", "bad-key"];
 
 function recheckFailedContainers() {
   clearTimeout(recheckTimer);
@@ -1606,10 +1610,12 @@ async function evaluateContainer(container) {
   const analysisText = textToAnalyze.slice(0, MAX_ANALYZE_CHARS);
   const sectionHint = isXHost() ? "" : getSectionHint(logical);
   const precedingContext = getPrecedingContext(logical);
-  const checkKey = `${evalShieldListVersion}:${evalGeneration}:${precedingContext}:${analysisText}`;
+  const evalKeyVersion = openAiKeyVersion;
+  const checkKey = `${evalKeyVersion}:${evalShieldListVersion}:${evalGeneration}:${precedingContext}:${analysisText}`;
   if (checksInFlight.get(logical) === checkKey) return;
   checksInFlight.set(logical, checkKey);
   let checkFailed = false;
+  let verdict = null;
   debugLog("Evaluating container", { textLength: textToAnalyze.length, tag: logical.tagName, hasPrecedingContext: Boolean(precedingContext) });
 
   try {
@@ -1624,7 +1630,8 @@ async function evaluateContainer(container) {
       debugLog("SEMANTIC_CHECK skipped: extension runtime unavailable");
     } else {
       debugLog("Semantic check response", response?.data || response);
-      checkFailed = !response.ok || Boolean(response.data?.checkFailed);
+      verdict = response.data;
+      checkFailed = !response.ok || Boolean(verdict?.checkFailed);
     }
 
     if (isStale()) {
@@ -1652,15 +1659,20 @@ async function evaluateContainer(container) {
       console.error("Plot Armor semantic request failed", error);
     }
   } finally {
-    if (checksInFlight.get(logical) === checkKey) checksInFlight.delete(logical);
-    if (!isStale()) {
+    // A newer check of this post (changed text or key) has the last word.
+    const isLatest = checksInFlight.get(logical) === checkKey;
+    if (isLatest) checksInFlight.delete(logical);
+    if (checkFailed && evalKeyVersion !== openAiKeyVersion) {
+      debounceProcessVisible();
+    } else if (isLatest && !isStale()) {
       logical.setAttribute(PROCESSED_ATTR, "1");
       if (checkFailed) {
         logical.setAttribute(CHECK_FAILED_ATTR, "1");
-        scheduleRecheck();
+        if (!NEEDS_NEW_KEY.includes(verdict?.issue)) scheduleRecheck();
       } else {
         logical.removeAttribute(CHECK_FAILED_ATTR);
-        recheckAttempts = 0;
+        // Most posts never reach the AI, so only an answer from it shows that it is back.
+        if (verdict?.source === "semantic-fused") recheckAttempts = 0;
       }
     }
   }
@@ -1827,6 +1839,7 @@ let observersStopped = false;
 function shutdownObservers() {
   if (observersStopped) return;
   observersStopped = true;
+  clearTimeout(recheckTimer);
   mutationObserver.disconnect();
   intersectionObserver.disconnect();
   pendingEvaluationQueue.length = 0;
@@ -1854,6 +1867,7 @@ function resetAndReevaluate() {
   shieldListVersion += 1;
   document.querySelectorAll(`[${PROCESSED_ATTR}]`).forEach((el) => {
     el.removeAttribute(PROCESSED_ATTR);
+    el.removeAttribute(CHECK_FAILED_ATTR);
   });
   document.querySelectorAll(`.${BLUR_CLASS}`).forEach((el) => {
     revealContainer(resolvePlotArmorContainer(el), { skipReport: true });
@@ -1864,10 +1878,15 @@ function resetAndReevaluate() {
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (observersStopped) return;
-  // The AI is answering again, or has a new key to try.
-  const aiMayBeBack =
-    changes.OPENAI_API_KEY?.newValue || (changes.protectionIssue?.oldValue && !changes.protectionIssue.newValue);
-  if (areaName === "local" && aiMayBeBack) recheckFailedContainers();
+  // The AI has a new key to try, or is answering again.
+  const hasNewKey = areaName === "local" && Boolean(changes.OPENAI_API_KEY?.newValue);
+  const issueCleared =
+    areaName === "local" && Boolean(changes.protectionIssue?.oldValue && !changes.protectionIssue.newValue);
+  if (hasNewKey) openAiKeyVersion += 1;
+  if (hasNewKey || issueCleared) {
+    recheckAttempts = 0;
+    recheckFailedContainers();
+  }
   const localContextChanged = areaName === "local" && Boolean(changes.showContexts);
   const syncShowsChanged =
     areaName === "sync" && Boolean(changes.protectedShows || changes.activeProtectedShows);

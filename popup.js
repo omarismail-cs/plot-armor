@@ -333,7 +333,9 @@ let protectionIssue = "";
 let titleSearchFailed = false;
 
 function renderWarning() {
-  const text = PROTECTION_ISSUE_TEXT[protectionIssue] || (titleSearchFailed ? TITLE_SEARCH_ISSUE_TEXT : "");
+  const text = [PROTECTION_ISSUE_TEXT[protectionIssue], titleSearchFailed && TITLE_SEARCH_ISSUE_TEXT]
+    .filter(Boolean)
+    .join(" ");
   warningTextEl.textContent = text;
   warningEl.hidden = !text;
 }
@@ -440,6 +442,7 @@ inputEl.addEventListener("input", () => {
   syncAddButtonState();
   const query = inputEl.value.trim();
   if (query.length < 2) {
+    clearTimeout(searchDebounce);
     hideSuggestions();
     return;
   }

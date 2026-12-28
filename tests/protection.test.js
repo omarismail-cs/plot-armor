@@ -28,7 +28,7 @@ function openAiReply(graph) {
 
 /** `openAi(body)` returns the response for each OpenAI call; `seasons` makes TMDB describe a TV show. */
 function loadBackground({ local = {}, openAi, seasons = 0 }) {
-  Object.assign(local, { OPENAI_API_KEY: "test", TMDB_READ_ACCESS_TOKEN: "test" });
+  for (const key of ["OPENAI_API_KEY", "TMDB_READ_ACCESS_TOKEN"]) if (!(key in local)) local[key] = "test";
   let writes = 0;
   let badge = "";
   let onStorageChanged = () => {};
@@ -62,7 +62,7 @@ function loadBackground({ local = {}, openAi, seasons = 0 }) {
     chrome: {
       action: { setBadgeText: ({ text }) => (badge = text), setBadgeBackgroundColor() {} },
       storage: { local: area(local), sync: area({}), onChanged: { addListener: (fn) => (onStorageChanged = fn) } },
-      runtime: { onMessage: { addListener() {} }, getPlatformInfo: async () => ({}) },
+      runtime: { onMessage: { addListener() {} }, onStartup: { addListener() {} }, getPlatformInfo: async () => ({}) },
     },
   };
   vm.createContext(sandbox);
@@ -289,7 +289,12 @@ test("a title removed while its story graph is being built stays removed", async
 
 // --- background.js: when the AI cannot answer ---
 
-const httpError = (status, body = "") => ({ ok: false, status, text: async () => body });
+const httpError = (status, body = "") => ({
+  ok: false,
+  status,
+  text: async () => body,
+  clone: () => httpError(status, body),
+});
 const notSpoiler = () => openAiReply({ isSpoiler: false, confidence: 0.1 });
 let postNumber = 0;
 /** Checks a new post that only the AI can judge. */
@@ -324,6 +329,67 @@ test("one dropped connection is not reported, several in a row are", async () =>
   await Promise.all([checkPost(bg), checkPost(bg)]);
   await wait(20);
   assert.equal(bg.local.protectionIssue, "unreachable");
+});
+
+test("failures still add up when the service worker restarts between them", async () => {
+  const local = {};
+  for (let i = 0; i < 3; i += 1) {
+    await checkPost(loadBackground({ local, openAi: async () => httpError(500) }));
+    await wait(20);
+  }
+  assert.equal(local.protectionIssue, "unreachable");
+});
+
+test("an old key failing after a new one is saved does not bring the warning back", async () => {
+  const bg = loadBackground({
+    openAi: async () => {
+      await wait(40);
+      return httpError(401);
+    },
+  });
+  const check = checkPost(bg);
+  await wait(10);
+  await bg.saveKey("new-key");
+  await check;
+  await wait(20);
+  assert.ok(!bg.local.protectionIssue);
+  assert.equal(bg.badge(), "");
+});
+
+test("removing the key clears a warning about it", async () => {
+  const bg = loadBackground({ openAi: async () => httpError(401) });
+  await checkPost(bg);
+  await wait(20);
+  await bg.saveKey(undefined);
+  assert.equal(bg.local.protectionIssue, "");
+});
+
+test("one post does not keep calling an AI that cannot answer", async () => {
+  const shows = ["Severance", "Succession", "Andor"];
+  for (const [response, expectedCalls] of [
+    [httpError(429, "insufficient_quota"), 1],
+    [httpError(401), 1],
+    [httpError(500), 2],
+  ]) {
+    let calls = 0;
+    const bg = loadBackground({
+      openAi: async () => {
+        calls += 1;
+        return response;
+      },
+    });
+    await bg.handleSemanticCheck("Severance, Succession and Andor kept me hooked all week.", "", "", "P", "", shows);
+    await wait(20);
+    assert.equal(calls, expectedCalls);
+    assert.notEqual(bg.local.protectionIssue, "unreachable");
+  }
+});
+
+test("adding a title with a bad key shows the warning too", async () => {
+  const bg = loadBackground({ openAi: async () => httpError(401) });
+  await bg.handleShowAdded("Show");
+  await wait(20);
+  assert.equal(bg.local.protectionIssue, "bad-key");
 });
 
 test("a brief OpenAI error is retried", async () => {
@@ -406,6 +472,7 @@ class FakeObserver {
 function loadPage(count, host = "news.example") {
   const posts = Array.from({ length: count }, () => new FakeElement());
   const waiting = [];
+  const longWaits = [];
   let checks = 0;
   let onStorageChanged = null;
   const sandbox = {
@@ -416,7 +483,10 @@ function loadPage(count, host = "news.example") {
     IntersectionObserver: FakeObserver,
     MutationObserver: FakeObserver,
     // Waits of 5 seconds or more are cut short.
-    setTimeout: (fn, ms) => setTimeout(fn, ms >= 5000 ? 100 : ms),
+    setTimeout: (fn, ms) => {
+      if (ms >= 5000) longWaits.push(ms);
+      return setTimeout(fn, ms >= 5000 ? 100 : ms);
+    },
     clearTimeout,
     URL,
     location: { hostname: host, pathname: "/", href: `https://${host}/` },
@@ -453,6 +523,7 @@ function loadPage(count, host = "news.example") {
     posts,
     changeStorage: (key, areaName, change = {}) => onStorageChanged({ [key]: change }, areaName),
     checkCount: () => checks,
+    longWaits,
     answerAll: async (answer = { ok: true, data: { isSpoiler: false } }) => {
       for (let quiet = 0; quiet < 3; ) {
         quiet = waiting.length ? 0 : quiet + 1;
@@ -460,8 +531,9 @@ function loadPage(count, host = "news.example") {
         await wait(50);
       }
     },
-    answerOnce: async (answer) => {
-      waiting.splice(0).forEach((resolve) => resolve(answer));
+    /** Answers `count` waiting checks, starting at `from`. */
+    answerOnce: async (answer, count = Infinity, from = 0) => {
+      waiting.splice(from, count).forEach((resolve) => resolve(answer));
       await wait(10);
     },
   };
@@ -495,6 +567,54 @@ test("a post whose check failed is checked again later", async () => {
     await wait(600);
     assert.equal(page.checkCount(), 4, "and left alone once answered");
   }
+});
+
+const FAILED = { ok: true, data: { isSpoiler: false, checkFailed: true, issue: "unreachable" } };
+const LOCAL_ANSWER = { ok: true, data: { isSpoiler: false, source: "tier1-no-match" } };
+
+test("retries slow down even when other posts are checked without the AI", async () => {
+  const page = loadPage(2);
+  // The first post keeps failing; the second is answered by the free rules each time.
+  for (let round = 0; round < 3; round += 1) {
+    await page.answerOnce(FAILED, 1);
+    page.posts[1].removeAttribute("data-plot-armor-processed");
+    page.enqueueEvaluation(page.posts[1]);
+    await page.answerOnce(LOCAL_ANSWER);
+    await wait(400);
+  }
+  assert.deepEqual(page.longWaits, [5000, 30000, 120000]);
+});
+
+test("a rejected key is not retried until something changes", async () => {
+  const page = loadPage(1);
+  await page.answerOnce({ ok: true, data: { isSpoiler: false, checkFailed: true, issue: "bad-key" } });
+  await wait(400);
+  assert.equal(page.checkCount(), 1);
+  page.changeStorage("OPENAI_API_KEY", "local", { newValue: "new-key" });
+  await wait(400);
+  assert.equal(page.checkCount(), 2);
+});
+
+test("a check running when the key changes is sent again, and its old failure is ignored", async () => {
+  const page = loadPage(1);
+  page.changeStorage("OPENAI_API_KEY", "local", { newValue: "new-key" });
+  await wait(400);
+  assert.equal(page.checkCount(), 2);
+  await page.answerOnce(FAILED, 1);
+  await page.answerAll();
+  assert.ok(isChecked(page.posts[0]));
+  assert.equal(page.posts[0].getAttribute("data-plot-armor-check-failed"), null);
+});
+
+test("an answer about a post's old text does not hide a failed check of its new text", async () => {
+  const page = loadPage(1);
+  const [post] = page.posts;
+  post.innerText = "The same post, now with the quoted text that loaded a moment later.";
+  page.enqueueEvaluation(post, true);
+  assert.equal(page.checkCount(), 2);
+  await page.answerOnce(FAILED, 1, 1);
+  await page.answerOnce(LOCAL_ANSWER);
+  assert.equal(post.getAttribute("data-plot-armor-check-failed"), "1");
 });
 
 test("saving a new key rechecks only the posts whose check failed", async () => {
