@@ -183,6 +183,16 @@ async function judgedTitles(text, shows, showContexts = {}) {
   return { judged, isSpoiler: verdict.isSpoiler };
 }
 
+test("safe words do not make a possible one-word death harder to blur", async () => {
+  const graph = { key_characters: ["Hodor"], character_deaths: ["Hodor is killed by wights."] };
+  const bg = loadBackground({
+    local: { showContexts: { "Game of Thrones": graph } },
+    openAi: async () => openAiReply({ isSpoiler: true, confidence: 0.65 }),
+  });
+  const post = "Saw that episode on an IMAX screen and I was a mess when Hodor died holding the door.";
+  assert.equal((await bg.handleSemanticCheck(post, "", "", "P", "", ["Game of Thrones"])).isSpoiler, true);
+});
+
 test("one common word from a title does not count as the title", async () => {
   const posts = [
     ["Last week I finally finished building my new PC and it runs so quietly.", "The Last of Us"],

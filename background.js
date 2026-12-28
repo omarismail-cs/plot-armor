@@ -2336,7 +2336,9 @@ async function handleSemanticCheck(
       tier1ByShow,
       showContexts,
     });
-    const dynamicThreshold = getDynamicThreshold(signals.riskScore);
+    // The LLM decides a possible one-word death, so an overruled rule must not shift its threshold.
+    const isRuleOverruled = possibleDeathShow && (signals.hardAllow.matched || signals.hardBlock.matched);
+    const dynamicThreshold = getDynamicThreshold(isRuleOverruled ? 0 : signals.riskScore);
 
     if (signals.hardAllow.matched && !possibleDeathShow) {
       return finishCheck({
