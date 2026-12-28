@@ -1,6 +1,9 @@
 const BLUR_CLASS = "plot-armor-blurred";
 const OVERLAY_CLASS = "plot-armor-overlay";
 const PROCESSED_ATTR = "data-plot-armor-processed";
+const CHECK_FAILED_ATTR = "data-plot-armor-check-failed";
+/** Waits between rechecks of posts whose check failed; the last one repeats. */
+const RECHECK_DELAYS_MS = [5000, 30000, 120000];
 const VISIBLE_ATTR = "data-plot-armor-visible";
 const USER_REVEALED_ATTR = "data-plot-armor-user-revealed";
 const DEBUG = false;
@@ -1534,6 +1537,33 @@ function getSectionHint(container) {
   return "";
 }
 
+/** The check running for each post, so the same text is not sent twice at once. */
+const checksInFlight = new WeakMap();
+let recheckTimer = null;
+let recheckAttempts = 0;
+/** Goes up when a new OpenAI key is saved, so checks running with the old one do not count. */
+let openAiKeyVersion = 0;
+/** Only a new key helps, so there is no point in retrying on a timer. */
+const NEEDS_NEW_KEY = ["no-key", "bad-key"];
+
+function recheckFailedContainers() {
+  clearTimeout(recheckTimer);
+  recheckTimer = null;
+  if (observersStopped) return;
+  document.querySelectorAll(`[${CHECK_FAILED_ATTR}]`).forEach((el) => {
+    el.removeAttribute(CHECK_FAILED_ATTR);
+    el.removeAttribute(PROCESSED_ATTR);
+  });
+  debounceProcessVisible();
+}
+
+function scheduleRecheck() {
+  if (recheckTimer != null) return;
+  const delay = RECHECK_DELAYS_MS[Math.min(recheckAttempts, RECHECK_DELAYS_MS.length - 1)];
+  recheckAttempts += 1;
+  recheckTimer = setTimeout(recheckFailedContainers, delay);
+}
+
 async function evaluateContainer(container) {
   if (!(container instanceof Element)) return;
   const logical = resolvePlotArmorContainer(container);
@@ -1580,6 +1610,12 @@ async function evaluateContainer(container) {
   const analysisText = textToAnalyze.slice(0, MAX_ANALYZE_CHARS);
   const sectionHint = isXHost() ? "" : getSectionHint(logical);
   const precedingContext = getPrecedingContext(logical);
+  const evalKeyVersion = openAiKeyVersion;
+  const checkKey = `${evalKeyVersion}:${evalShieldListVersion}:${evalGeneration}:${precedingContext}:${analysisText}`;
+  if (checksInFlight.get(logical) === checkKey) return;
+  checksInFlight.set(logical, checkKey);
+  let checkFailed = false;
+  let verdict = null;
   debugLog("Evaluating container", { textLength: textToAnalyze.length, tag: logical.tagName, hasPrecedingContext: Boolean(precedingContext) });
 
   try {
@@ -1594,6 +1630,8 @@ async function evaluateContainer(container) {
       debugLog("SEMANTIC_CHECK skipped: extension runtime unavailable");
     } else {
       debugLog("Semantic check response", response?.data || response);
+      verdict = response.data;
+      checkFailed = !response.ok || Boolean(verdict?.checkFailed);
     }
 
     if (isStale()) {
@@ -1612,6 +1650,7 @@ async function evaluateContainer(container) {
       }
     }
   } catch (error) {
+    checkFailed = true;
     if (isContextInvalidated(error)) {
       shutdownObservers();
     } else if (MESSAGE_CHANNEL_CLOSED_RE.test(String(error?.message || error))) {
@@ -1620,8 +1659,21 @@ async function evaluateContainer(container) {
       console.error("Plot Armor semantic request failed", error);
     }
   } finally {
-    if (!isStale()) {
+    // A newer check of this post (changed text or key) has the last word.
+    const isLatest = checksInFlight.get(logical) === checkKey;
+    if (isLatest) checksInFlight.delete(logical);
+    if (checkFailed && evalKeyVersion !== openAiKeyVersion) {
+      debounceProcessVisible();
+    } else if (isLatest && !isStale()) {
       logical.setAttribute(PROCESSED_ATTR, "1");
+      if (checkFailed) {
+        logical.setAttribute(CHECK_FAILED_ATTR, "1");
+        if (!NEEDS_NEW_KEY.includes(verdict?.issue)) scheduleRecheck();
+      } else {
+        logical.removeAttribute(CHECK_FAILED_ATTR);
+        // Most posts never reach the AI, so only an answer from it shows that it is back.
+        if (verdict?.source === "semantic-fused") recheckAttempts = 0;
+      }
     }
   }
 }
@@ -1787,6 +1839,7 @@ let observersStopped = false;
 function shutdownObservers() {
   if (observersStopped) return;
   observersStopped = true;
+  clearTimeout(recheckTimer);
   mutationObserver.disconnect();
   intersectionObserver.disconnect();
   pendingEvaluationQueue.length = 0;
@@ -1814,6 +1867,7 @@ function resetAndReevaluate() {
   shieldListVersion += 1;
   document.querySelectorAll(`[${PROCESSED_ATTR}]`).forEach((el) => {
     el.removeAttribute(PROCESSED_ATTR);
+    el.removeAttribute(CHECK_FAILED_ATTR);
   });
   document.querySelectorAll(`.${BLUR_CLASS}`).forEach((el) => {
     revealContainer(resolvePlotArmorContainer(el), { skipReport: true });
@@ -1824,6 +1878,15 @@ function resetAndReevaluate() {
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (observersStopped) return;
+  // The AI has a new key to try, or is answering again.
+  const hasNewKey = areaName === "local" && Boolean(changes.OPENAI_API_KEY?.newValue);
+  const issueCleared =
+    areaName === "local" && Boolean(changes.protectionIssue?.oldValue && !changes.protectionIssue.newValue);
+  if (hasNewKey) openAiKeyVersion += 1;
+  if (hasNewKey || issueCleared) {
+    recheckAttempts = 0;
+    recheckFailedContainers();
+  }
   const localContextChanged = areaName === "local" && Boolean(changes.showContexts);
   const syncShowsChanged =
     areaName === "sync" && Boolean(changes.protectedShows || changes.activeProtectedShows);

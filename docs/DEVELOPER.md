@@ -103,6 +103,12 @@ chrome.storage.local.set({ evalCache: {} });
 chrome.storage.local.set({ showContexts: {} });
 ```
 
+## When the AI cannot answer
+
+- OpenAI calls have a time limit and one retry (dropped connection, 429, 5xx). Keys are read on every call, so a new one works at once.
+- `reportJudgeHealth` stores the reason in `chrome.storage.local` as `protectionIssue` (`no-key`, `bad-key`, `no-credit`, `unreachable`), which shows a `!` badge and a warning in the popup. `unreachable` needs three failed posts in a row (counted in storage, since the service worker restarts). The next answer or a changed key clears it.
+- A verdict with `checkFailed` is not cached. The page marks the post `data-plot-armor-check-failed` and checks it again after 5 s, 30 s, then every 2 min, or as soon as the key changes or the issue clears. `no-key` and `bad-key` skip the timer.
+
 ## Fixture regression (90 cases)
 
 Fixed inputs in `tests/fixtures.json`. A case may carry its own `showContexts` (show name → story graph) to test graph-dependent rules; those run in the command-line runner only.

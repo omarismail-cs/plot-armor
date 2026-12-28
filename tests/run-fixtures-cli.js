@@ -75,13 +75,20 @@ function loadBackground() {
     clearInterval,
     crypto,
     URL,
+    AbortSignal,
     chrome: {
-      storage: { local: memoryStorageArea(local), sync: memoryStorageArea({}) },
+      action: { setBadgeText() {}, setBadgeBackgroundColor() {} },
+      storage: {
+        local: memoryStorageArea(local),
+        sync: memoryStorageArea({}),
+        onChanged: { addListener() {} },
+      },
       runtime: {
         getURL: (file) => `chrome-extension://plot-armor/${file}`,
         getPlatformInfo: async () => ({}),
         getManifest: () => JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8")),
         onMessage: { addListener: () => {} },
+        onStartup: { addListener: () => {} },
       },
     },
   };
