@@ -14,6 +14,7 @@ Architecture, debugging, and regression testing. For install and everyday use, s
 | `tests/fixtures.json` | Fixed spoiler/non-spoiler cases |
 | `tests/run-fixtures.js` | Console runner for fixtures (service worker) |
 | `tests/run-fixtures-cli.js` | Node runner for fixtures (no browser) |
+| `tests/protection.test.js` | Checks that shield list changes never drop protection: `node --test tests/protection.test.js` |
 
 **Stack:** Chrome MV3, vanilla JS, OpenAI Chat Completions, TMDB API, `chrome.storage` (sync + local), `MutationObserver` + `IntersectionObserver`.
 

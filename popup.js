@@ -390,7 +390,8 @@ async function addShow() {
 
   let syncFailed = false;
   try {
-    await requestKeywordRefresh(show, exists, tmdbSel);
+    const result = await requestKeywordRefresh(show, exists, tmdbSel);
+    syncFailed = Boolean(result?.incomplete);
   } catch (err) {
     syncFailed = true;
     console.error("[Plot Armor popup] Story graph failed", err);

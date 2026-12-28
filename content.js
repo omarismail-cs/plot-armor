@@ -187,6 +187,8 @@ const evaluationGeneration = new WeakMap();
 const pendingRedditReportSessions = new WeakMap();
 const pendingEvaluationQueue = [];
 let activeEvaluations = 0;
+/** Goes up when the shield list changes, so checks started before that are thrown away. */
+let shieldListVersion = 0;
 let redditEarlyRevealInstalled = false;
 
 /** X virtualizes timeline cells; we must unobserve removed nodes or IO holds strong refs and scroll/load stalls. */
@@ -1224,8 +1226,8 @@ function revealContainer(container, options = {}) {
   logicalContainer.style.position = "";
   removePlotArmorReportButtonsInScope(logicalContainer);
 
-  syncRedditFeedWrapperState(logicalContainer);
-
+  // Only commitPlotArmorUserReveal records a user reveal. This also runs when the extension
+  // removes its own blur, and recording that would leave a Reddit post unprotected for good.
   if (skipReport) return;
 
   // Show the report button AFTER reveal so the user can read the content first.
@@ -1535,6 +1537,9 @@ async function evaluateContainer(container) {
   }
 
   const evalGeneration = evaluationGeneration.get(logical) || 0;
+  const evalShieldListVersion = shieldListVersion;
+  const isStale = () =>
+    evalShieldListVersion !== shieldListVersion || isStaleEvaluation(logical, evalGeneration);
 
   const textToAnalyze = extractContainerText(logical);
   const isRedditComment = isRedditHost() && isRedditCommentContainer(logical);
@@ -1584,8 +1589,8 @@ async function evaluateContainer(container) {
       debugLog("Semantic check response", response?.data || response);
     }
 
-    if (isStaleEvaluation(logical, evalGeneration)) {
-      debugLog("skip blur: stale evaluation after reveal");
+    if (isStale()) {
+      debugLog("skip blur: stale evaluation after reveal or shield list change");
     } else if (response?.ok && response.data?.isSpoiler) {
       if (wasPlotArmorUserRevealed(logical)) {
         debugLog("skip blur after reveal: in-flight check resolved late");
@@ -1608,7 +1613,7 @@ async function evaluateContainer(container) {
       console.error("Plot Armor semantic request failed", error);
     }
   } finally {
-    if (!isStaleEvaluation(logical, evalGeneration)) {
+    if (!isStale()) {
       logical.setAttribute(PROCESSED_ATTR, "1");
     }
   }
@@ -1617,13 +1622,13 @@ async function evaluateContainer(container) {
 function pumpEvaluationQueue() {
   while (activeEvaluations < EVAL_CONCURRENCY_LIMIT && pendingEvaluationQueue.length) {
     const next = pendingEvaluationQueue.shift();
+    queuedContainers.delete(next);
     if (!next || !next.isConnected) continue;
     const logical = resolvePlotArmorContainer(next);
     if (logical.getAttribute(PROCESSED_ATTR) === "1") continue;
     if (wasPlotArmorUserRevealed(logical)) continue;
 
     activeEvaluations += 1;
-    queuedContainers.delete(next);
     void evaluateContainer(next).finally(() => {
       activeEvaluations -= 1;
       pumpEvaluationQueue();
@@ -1797,25 +1802,24 @@ const mutationObserver = new MutationObserver((mutations) => {
   });
 });
 
+/** Posts the user already revealed stay revealed: they have read them. */
 function resetAndReevaluate() {
-  redditUserRevealedKeys.clear();
-  document.querySelectorAll(`[${USER_REVEALED_ATTR}]`).forEach((el) => {
-    el.removeAttribute(USER_REVEALED_ATTR);
-  });
+  shieldListVersion += 1;
   document.querySelectorAll(`[${PROCESSED_ATTR}]`).forEach((el) => {
     el.removeAttribute(PROCESSED_ATTR);
   });
   document.querySelectorAll(`.${BLUR_CLASS}`).forEach((el) => {
     revealContainer(resolvePlotArmorContainer(el), { skipReport: true });
   });
-  pendingEvaluationQueue.length = 0;
+  pendingEvaluationQueue.splice(0).forEach((container) => queuedContainers.delete(container));
   debounceProcessVisible();
 }
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (observersStopped) return;
   const localContextChanged = areaName === "local" && Boolean(changes.showContexts);
-  const syncShowsChanged = areaName === "sync" && Boolean(changes.protectedShows);
+  const syncShowsChanged =
+    areaName === "sync" && Boolean(changes.protectedShows || changes.activeProtectedShows);
   if (!localContextChanged && !syncShowsChanged) return;
   debugLog("Storage changed, resetting reevaluation", { areaName });
   resetAndReevaluate();

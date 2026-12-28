@@ -1,0 +1,267 @@
+/**
+ * Checks that changing the shield list never silently drops protection.
+ *
+ *   node --test tests/protection.test.js
+ *
+ * Loads background.js and content.js into sandboxes with stubbed browser APIs. No network, no API quota.
+ */
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+const readSource = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const quietConsole = { log() {}, info() {}, warn() {}, error() {} };
+
+// --- background.js: story graphs ---
+
+const GOOD_GRAPH = {
+  key_characters: ["Ned Stark"],
+  character_deaths: ["Ned Stark is executed by Ilyn Payne."],
+};
+
+function openAiReply(graph) {
+  return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(graph) } }] }) };
+}
+
+/** `openAi(body)` returns the response for each OpenAI call; `seasons` makes TMDB describe a TV show. */
+function loadBackground({ local = {}, openAi, seasons = 0 }) {
+  Object.assign(local, { OPENAI_API_KEY: "test", TMDB_READ_ACCESS_TOKEN: "test" });
+  const area = (store) => ({
+    get: async (keys) =>
+      structuredClone(Object.fromEntries([].concat(keys).filter((k) => k in store).map((k) => [k, store[k]]))),
+    set: async (values) => void Object.assign(store, structuredClone(values)),
+  });
+  const tv = {
+    id: 1,
+    name: "Show",
+    seasons: Array.from({ length: seasons }, (_, i) => ({ season_number: i + 1 })),
+  };
+  const sandbox = {
+    console: quietConsole,
+    fetch: async (url, init) => {
+      if (String(url).includes("api.openai.com")) return openAi(JSON.parse(init.body));
+      if (seasons && String(url).includes("api.themoviedb.org")) return { ok: true, json: async () => tv };
+      return { ok: false, status: 404, text: async () => "" };
+    },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    crypto,
+    URL,
+    chrome: {
+      storage: { local: area(local), sync: area({}), onChanged: { addListener() {} } },
+      runtime: { onMessage: { addListener() {} } },
+    },
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(`${readSource("background.js")};globalThis.api = { handleShowAdded, handleShowRemoved };`, sandbox);
+  return { ...sandbox.api, local };
+}
+
+const serverError = { ok: false, status: 500, text: async () => "down" };
+
+test("adding two titles at once keeps both story graphs", async () => {
+  const bg = loadBackground({
+    openAi: async () => {
+      await wait(20);
+      return openAiReply(GOOD_GRAPH);
+    },
+  });
+  await Promise.all([bg.handleShowAdded("Show A"), bg.handleShowAdded("Show B")]);
+  assert.deepEqual(Object.keys(bg.local.showContexts).sort(), ["Show A", "Show B"]);
+});
+
+test("removing one title while another is being added sticks", async () => {
+  const bg = loadBackground({
+    local: { showContexts: { Old: GOOD_GRAPH } },
+    openAi: async () => {
+      await wait(20);
+      return openAiReply(GOOD_GRAPH);
+    },
+  });
+  await Promise.all([bg.handleShowAdded("New"), bg.handleShowRemoved("Old")]);
+  assert.deepEqual(Object.keys(bg.local.showContexts), ["New"]);
+});
+
+test("a failed re-add keeps the existing story graph and reports it", async () => {
+  const bg = loadBackground({ local: { showContexts: { Show: GOOD_GRAPH } }, openAi: async () => serverError });
+  const result = await bg.handleShowAdded("Show");
+  assert.equal(result.incomplete, true);
+  assert.deepEqual(bg.local.showContexts.Show.character_deaths, GOOD_GRAPH.character_deaths);
+});
+
+test("a re-add where one season fails keeps the existing story graph and reports it", async () => {
+  const bg = loadBackground({
+    local: { showContexts: { Show: GOOD_GRAPH } },
+    seasons: 2,
+    openAi: async (body) =>
+      body.messages[1].content.includes("Season 2") ? serverError : openAiReply({ key_characters: ["Someone Else"] }),
+  });
+  const result = await bg.handleShowAdded("Show", { id: 1, mediaType: "tv" });
+  assert.equal(result.incomplete, true);
+  assert.deepEqual(bg.local.showContexts.Show.key_characters, GOOD_GRAPH.key_characters);
+});
+
+test("a successful re-add replaces the old story graph", async () => {
+  const bg = loadBackground({
+    local: { showContexts: { Show: { key_characters: ["Old Name"], character_deaths: [] } } },
+    openAi: async () => openAiReply(GOOD_GRAPH),
+  });
+  const result = await bg.handleShowAdded("Show");
+  assert.equal(result.incomplete, false);
+  assert.deepEqual([...bg.local.showContexts.Show.key_characters], GOOD_GRAPH.key_characters);
+});
+
+// --- content.js: the check queue ---
+
+class FakeElement {
+  constructor() {
+    this.attributes = {};
+    this.dataset = {};
+    this.style = {};
+    this.isConnected = true;
+    this.tagName = "ARTICLE";
+    this.innerText = "A post that is long enough to be checked by the extension.";
+    this.classList = { contains: () => false };
+  }
+  getAttribute(name) {
+    return this.attributes[name] ?? null;
+  }
+  setAttribute(name, value) {
+    this.attributes[name] = value;
+  }
+  removeAttribute(name) {
+    delete this.attributes[name];
+  }
+  matches(selector) {
+    return selector === this.selector;
+  }
+  closest() {
+    return null;
+  }
+  querySelector() {
+    return null;
+  }
+  querySelectorAll() {
+    return [];
+  }
+}
+
+class FakeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+/** A page with `count` visible posts. Checks stay unanswered until `answerAll` is called. */
+function loadPage(count, host = "news.example") {
+  const posts = Array.from({ length: count }, () => new FakeElement());
+  const waiting = [];
+  let checks = 0;
+  let onStorageChanged = null;
+  const sandbox = {
+    console: quietConsole,
+    Element: FakeElement,
+    Document: class {},
+    Node: {},
+    IntersectionObserver: FakeObserver,
+    MutationObserver: FakeObserver,
+    setTimeout,
+    clearTimeout,
+    URL,
+    location: { hostname: host, pathname: "/", href: `https://${host}/` },
+    window: { innerHeight: 800 },
+    history: {},
+    document: {
+      body: null,
+      documentElement: null,
+      querySelector: () => null,
+      querySelectorAll: (selector) => {
+        const attribute = selector.match(/^\[([\w-]+)\]$/)?.[1];
+        return attribute ? posts.filter((post) => attribute in post.attributes) : [];
+      },
+    },
+    chrome: {
+      runtime: {
+        sendMessage: () => {
+          checks += 1;
+          return new Promise((resolve) => waiting.push(resolve));
+        },
+      },
+      storage: { onChanged: { addListener: (listener) => (onStorageChanged = listener) } },
+    },
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(`${readSource("content.js")};globalThis.api = { enqueueEvaluation, visibleContainers, revealContainer, wasPlotArmorUserRevealed };`, sandbox);
+  posts.forEach((post) => {
+    post.setAttribute("data-plot-armor-visible", "1");
+    sandbox.api.visibleContainers.add(post);
+    sandbox.api.enqueueEvaluation(post, true);
+  });
+  return {
+    ...sandbox.api,
+    posts,
+    changeStorage: (key, areaName) => onStorageChanged({ [key]: {} }, areaName),
+    checkCount: () => checks,
+    answerAll: async () => {
+      for (let quiet = 0; quiet < 3; ) {
+        quiet = waiting.length ? 0 : quiet + 1;
+        waiting.splice(0).forEach((resolve) => resolve({ ok: true, data: { isSpoiler: false } }));
+        await wait(50);
+      }
+    },
+  };
+}
+
+const isChecked = (post) => post.getAttribute("data-plot-armor-processed") === "1";
+
+test("posts waiting in the queue are still checked after the list changes", async () => {
+  const page = loadPage(12);
+  page.changeStorage("protectedShows", "sync");
+  await page.answerAll();
+  assert.equal(page.posts.filter(isChecked).length, 12);
+});
+
+test("a check already running when the list changes is run again", async () => {
+  const page = loadPage(1);
+  page.changeStorage("showContexts", "local");
+  await page.answerAll();
+  assert.equal(page.checkCount(), 2);
+  assert.ok(isChecked(page.posts[0]));
+});
+
+test("pausing or enabling a title rechecks open pages", async () => {
+  const page = loadPage(3);
+  await page.answerAll();
+  page.changeStorage("activeProtectedShows", "sync");
+  await page.answerAll();
+  assert.equal(page.checkCount(), 6);
+});
+
+test("a post the user revealed stays revealed when the list changes", async () => {
+  const page = loadPage(1);
+  await page.answerAll();
+  page.posts[0].setAttribute("data-plot-armor-user-revealed", "1");
+  page.changeStorage("protectedShows", "sync");
+  await page.answerAll();
+  assert.equal(page.posts[0].getAttribute("data-plot-armor-user-revealed"), "1");
+  assert.equal(page.checkCount(), 1);
+});
+
+test("the extension removing its own blur on Reddit does not count as a user reveal", () => {
+  const page = loadPage(0, "www.reddit.com");
+  const post = new FakeElement();
+  const wrapper = new FakeElement();
+  post.selector = "shreddit-post";
+  post.attributes.permalink = "/r/x/comments/a/";
+  post.classList.remove = () => {};
+  post.parentElement = { closest: () => wrapper };
+  wrapper.classList.remove = () => {};
+  wrapper.querySelector = (selector) => (selector === "shreddit-post" ? post : null);
+  page.revealContainer(post, { skipReport: true });
+  assert.equal(page.wasPlotArmorUserRevealed(post), false);
+});

@@ -1413,12 +1413,33 @@ Return a JSON object with exactly these keys:
   return parseStoryGraph(parsed);
 }
 
+let showContextsWrite = Promise.resolve();
+
+/**
+ * Story graphs share one storage key and take many seconds to build, so each change
+ * re-reads the latest copy and waits its turn. Otherwise two adds overwrite each other.
+ */
+function updateShowContexts(change) {
+  const write = showContextsWrite.then(async () => {
+    const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY]);
+    const showContexts = local[SHOW_CONTEXTS_KEY] || {};
+    change(showContexts);
+    await chrome.storage.local.set({ [SHOW_CONTEXTS_KEY]: showContexts });
+    return showContexts;
+  });
+  showContextsWrite = write.catch(() => {});
+  return write;
+}
+
+function hasStoryGraph(showContext) {
+  return Boolean(showContext?.key_characters?.length || showContext?.character_deaths?.length);
+}
+
 async function handleShowAdded(showName, tmdbSelection = null) {
   debugLog(`${LOG_PREFIX} SHOW_ADDED received`, { showName });
-  const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY]);
-  const showContexts = local[SHOW_CONTEXTS_KEY] || {};
   let context;
-  let usedFallback = false;
+  // True when any part of the story graph could not be built.
+  let incomplete = false;
   let tmdbContext = null;
 
   try {
@@ -1449,6 +1470,7 @@ async function handleShowAdded(showName, tmdbSelection = null) {
         cappedSeasons.map((n, i) =>
           learnShowContext(showName, tmdbContext, n, wikiResults[i] || null).catch((err) => {
             console.warn(`${LOG_PREFIX} Season ${n} context failed`, { err });
+            incomplete = true;
             return createFallbackContext();
           })
         )
@@ -1466,17 +1488,20 @@ async function handleShowAdded(showName, tmdbSelection = null) {
   } catch (error) {
     console.error(`${LOG_PREFIX} Context fetch failed, using fallback`, { showName, error });
     context = createFallbackContext();
-    usedFallback = true;
+    incomplete = true;
   }
 
-  showContexts[showName] = context;
   // Store TMDB character/actor names directly so Tier 1 can match on them
   // regardless of what the story graph includes.
   if (tmdbContext) {
-    showContexts[showName].tmdb_character_names = tmdbContext.characterNames || [];
-    showContexts[showName].tmdb_actor_names = tmdbContext.actorNames || [];
+    context.tmdb_character_names = tmdbContext.characterNames || [];
+    context.tmdb_actor_names = tmdbContext.actorNames || [];
   }
-  await chrome.storage.local.set({ [SHOW_CONTEXTS_KEY]: showContexts });
+  await updateShowContexts((showContexts) => {
+    // A failed or partial rebuild must not replace a graph that already works.
+    if (incomplete && hasStoryGraph(showContexts[showName])) return;
+    showContexts[showName] = context;
+  });
   debugLog(`${LOG_PREFIX} SHOW_ADDED stored story graph`, {
     showName,
     key_characters: context.key_characters.length,
@@ -1486,17 +1511,16 @@ async function handleShowAdded(showName, tmdbSelection = null) {
     outcomes: context.outcomes.length,
     safe_topics: context.safe_topics.length,
     tmdbGrounded: Boolean(tmdbContext),
-    usedFallback,
+    incomplete,
   });
-  return { showName, context, tmdbGrounded: Boolean(tmdbContext), usedFallback };
+  return { showName, context, tmdbGrounded: Boolean(tmdbContext), incomplete };
 }
 
 async function handleShowRemoved(showName) {
   debugLog(`${LOG_PREFIX} SHOW_REMOVED received`, { showName });
-  const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY]);
-  const showContexts = local[SHOW_CONTEXTS_KEY] || {};
-  delete showContexts[showName];
-  await chrome.storage.local.set({ [SHOW_CONTEXTS_KEY]: showContexts });
+  const showContexts = await updateShowContexts((contexts) => {
+    delete contexts[showName];
+  });
   debugLog(`${LOG_PREFIX} SHOW_REMOVED stored context update`, {
     showName,
     remainingShows: Object.keys(showContexts).length,
