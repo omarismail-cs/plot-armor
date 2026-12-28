@@ -1,6 +1,9 @@
 const BLUR_CLASS = "plot-armor-blurred";
 const OVERLAY_CLASS = "plot-armor-overlay";
 const PROCESSED_ATTR = "data-plot-armor-processed";
+const CHECK_FAILED_ATTR = "data-plot-armor-check-failed";
+/** Waits between rechecks of posts whose check failed; the last one repeats. */
+const RECHECK_DELAYS_MS = [5000, 30000, 120000];
 const VISIBLE_ATTR = "data-plot-armor-visible";
 const USER_REVEALED_ATTR = "data-plot-armor-user-revealed";
 const DEBUG = false;
@@ -1534,6 +1537,29 @@ function getSectionHint(container) {
   return "";
 }
 
+/** The check running for each post, so the same text is not sent twice at once. */
+const checksInFlight = new WeakMap();
+let recheckTimer = null;
+let recheckAttempts = 0;
+
+function recheckFailedContainers() {
+  clearTimeout(recheckTimer);
+  recheckTimer = null;
+  if (observersStopped) return;
+  document.querySelectorAll(`[${CHECK_FAILED_ATTR}]`).forEach((el) => {
+    el.removeAttribute(CHECK_FAILED_ATTR);
+    el.removeAttribute(PROCESSED_ATTR);
+  });
+  debounceProcessVisible();
+}
+
+function scheduleRecheck() {
+  if (recheckTimer != null) return;
+  const delay = RECHECK_DELAYS_MS[Math.min(recheckAttempts, RECHECK_DELAYS_MS.length - 1)];
+  recheckAttempts += 1;
+  recheckTimer = setTimeout(recheckFailedContainers, delay);
+}
+
 async function evaluateContainer(container) {
   if (!(container instanceof Element)) return;
   const logical = resolvePlotArmorContainer(container);
@@ -1580,6 +1606,10 @@ async function evaluateContainer(container) {
   const analysisText = textToAnalyze.slice(0, MAX_ANALYZE_CHARS);
   const sectionHint = isXHost() ? "" : getSectionHint(logical);
   const precedingContext = getPrecedingContext(logical);
+  const checkKey = `${evalShieldListVersion}:${evalGeneration}:${precedingContext}:${analysisText}`;
+  if (checksInFlight.get(logical) === checkKey) return;
+  checksInFlight.set(logical, checkKey);
+  let checkFailed = false;
   debugLog("Evaluating container", { textLength: textToAnalyze.length, tag: logical.tagName, hasPrecedingContext: Boolean(precedingContext) });
 
   try {
@@ -1594,6 +1624,7 @@ async function evaluateContainer(container) {
       debugLog("SEMANTIC_CHECK skipped: extension runtime unavailable");
     } else {
       debugLog("Semantic check response", response?.data || response);
+      checkFailed = !response.ok || Boolean(response.data?.checkFailed);
     }
 
     if (isStale()) {
@@ -1612,6 +1643,7 @@ async function evaluateContainer(container) {
       }
     }
   } catch (error) {
+    checkFailed = true;
     if (isContextInvalidated(error)) {
       shutdownObservers();
     } else if (MESSAGE_CHANNEL_CLOSED_RE.test(String(error?.message || error))) {
@@ -1620,8 +1652,16 @@ async function evaluateContainer(container) {
       console.error("Plot Armor semantic request failed", error);
     }
   } finally {
+    if (checksInFlight.get(logical) === checkKey) checksInFlight.delete(logical);
     if (!isStale()) {
       logical.setAttribute(PROCESSED_ATTR, "1");
+      if (checkFailed) {
+        logical.setAttribute(CHECK_FAILED_ATTR, "1");
+        scheduleRecheck();
+      } else {
+        logical.removeAttribute(CHECK_FAILED_ATTR);
+        recheckAttempts = 0;
+      }
     }
   }
 }
@@ -1824,6 +1864,10 @@ function resetAndReevaluate() {
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (observersStopped) return;
+  // The AI is answering again, or has a new key to try.
+  const aiMayBeBack =
+    changes.OPENAI_API_KEY?.newValue || (changes.protectionIssue?.oldValue && !changes.protectionIssue.newValue);
+  if (areaName === "local" && aiMayBeBack) recheckFailedContainers();
   const localContextChanged = areaName === "local" && Boolean(changes.showContexts);
   const syncShowsChanged =
     areaName === "sync" && Boolean(changes.protectedShows || changes.activeProtectedShows);

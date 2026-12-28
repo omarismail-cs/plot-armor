@@ -366,6 +366,24 @@
         color: var(--muted-foreground);
       }
 
+      .protection-warning {
+        padding: 10px 20px;
+        border-top: 1px solid var(--border);
+        background: color-mix(in srgb, var(--accent) 14%, transparent);
+        font-family: var(--font-sans);
+        font-size: 12px;
+        line-height: 1.4;
+        color: var(--foreground);
+      }
+
+      .protection-warning p {
+        margin: 0 0 6px;
+      }
+
+      .protection-warning .link-cmd {
+        color: var(--foreground);
+      }
+
       .popup-metrics {
         display: flex;
         align-items: center;
@@ -896,6 +914,11 @@
             </div>
             <button id="addBtn" type="button" class="btn-add" disabled aria-disabled="true">Add</button>
           </div>
+        </section>
+
+        <section id="protectionWarning" class="protection-warning" role="status" hidden>
+          <p id="protectionWarningText"></p>
+          <button type="button" id="openSettingsBtn" class="link-cmd">open settings</button>
         </section>
 
         <section class="popup-metrics">

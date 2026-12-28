@@ -12,6 +12,9 @@ const metricsTextEl = document.getElementById("metricsText");
 const suggestionsEl = document.getElementById("suggestions");
 const pauseAllBtn = document.getElementById("pauseAllBtn");
 const enableAllBtn = document.getElementById("enableAllBtn");
+const warningEl = document.getElementById("protectionWarning");
+const warningTextEl = document.getElementById("protectionWarningText");
+const openSettingsBtn = document.getElementById("openSettingsBtn");
 
 let searchDebounce = null;
 let latestSearchToken = 0;
@@ -20,6 +23,8 @@ let showThumbnails = {};
 let activeShowMap = {};
 /** Shows currently waiting on background keyword / graph sync */
 const pendingKeywordSync = new Set();
+/** Shows whose last story graph build failed */
+const failedKeywordSync = new Set();
 
 function debugLog(message, payload) {
   if (!DEBUG) return;
@@ -306,6 +311,9 @@ function renderShows(shows) {
       spin.className = "poster-loading-spinner";
       overlay.appendChild(spin);
       posterWrap.appendChild(overlay);
+    } else if (failedKeywordSync.has(show)) {
+      li.classList.add("is-error");
+      statusLine.textContent = "Couldn't read the script — try re-adding it.";
     }
 
     actions.append(toggleBtn, removeBtn);
@@ -314,15 +322,34 @@ function renderShows(shows) {
   });
 }
 
-function setShowStatus(showName, status) {
-  const item = rowForShow(showName);
-  if (!item) return;
-  item.classList.toggle("is-error", status === "error");
-  const statusLine = item.querySelector(".show-sync-status");
-  if (statusLine) {
-    statusLine.textContent = status === "error" ? "Couldn't read the script — try re-adding it." : "";
-  }
+const PROTECTION_ISSUE_TEXT = {
+  "no-key": "No OpenAI key set, so only the most obvious spoilers are blurred.",
+  "bad-key": "OpenAI rejected your key, so only the most obvious spoilers are blurred.",
+  "no-credit": "Your OpenAI account is out of credit, so only the most obvious spoilers are blurred.",
+  unreachable: "Can't reach OpenAI right now, so some spoilers may get through. Posts are rechecked automatically.",
+};
+const TITLE_SEARCH_ISSUE_TEXT = "Title search isn't working. Check your connection and TMDB token.";
+let protectionIssue = "";
+let titleSearchFailed = false;
+
+function renderWarning() {
+  const text = PROTECTION_ISSUE_TEXT[protectionIssue] || (titleSearchFailed ? TITLE_SEARCH_ISSUE_TEXT : "");
+  warningTextEl.textContent = text;
+  warningEl.hidden = !text;
 }
+
+openSettingsBtn.addEventListener("click", () => chrome.runtime.openOptionsPage());
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== "local" || !changes.protectionIssue) return;
+  protectionIssue = changes.protectionIssue.newValue || "";
+  renderWarning();
+});
+
+chrome.storage.local.get(["protectionIssue"], (result) => {
+  protectionIssue = result.protectionIssue || "";
+  renderWarning();
+});
 
 function requestKeywordRefresh(show, isRefresh = false, tmdbSelection = null) {
   debugLog("[Plot Armor popup] Sending show to background", { show, isRefresh, tmdbSelection });
@@ -386,6 +413,7 @@ async function addShow() {
 
   const currentShows = await loadSyncState();
   pendingKeywordSync.add(show);
+  failedKeywordSync.delete(show);
   renderShows(currentShows);
 
   let syncFailed = false;
@@ -397,9 +425,9 @@ async function addShow() {
     console.error("[Plot Armor popup] Story graph failed", err);
   } finally {
     pendingKeywordSync.delete(show);
+    if (syncFailed) failedKeywordSync.add(show);
     renderShows(await loadSyncState());
   }
-  if (syncFailed) setShowStatus(show, "error");
 }
 
 addBtn.addEventListener("click", addShow);
@@ -530,8 +558,11 @@ function searchTmdbSuggestions(query) {
   searchDebounce = setTimeout(() => {
     const token = ++latestSearchToken;
     chrome.runtime.sendMessage({ type: "TMDB_SEARCH", query }, (response) => {
+      const failed = Boolean(chrome.runtime.lastError) || !response?.ok;
       if (token !== latestSearchToken) return;
-      if (chrome.runtime.lastError || !response?.ok) {
+      titleSearchFailed = failed;
+      renderWarning();
+      if (failed) {
         hideSuggestions();
         return;
       }

@@ -1,7 +1,13 @@
 const SHOW_CONTEXTS_KEY = "showContexts";
 const EVAL_CACHE_KEY = "evalCache";
+const PROTECTION_ISSUE_KEY = "protectionIssue";
 const LOG_PREFIX = "[Plot Armor background]";
 const DEBUG = false;
+const JUDGE_TIMEOUT_MS = 20_000;
+const STORY_GRAPH_TIMEOUT_MS = 90_000;
+const LOOKUP_TIMEOUT_MS = 15_000;
+// A single dropped request is normal; warn only when the AI stays out of reach.
+const UNREACHABLE_FAILURES_BEFORE_WARNING = 3;
 const SPOILER_CONFIDENCE_THRESHOLD = 0.58;
 const MIN_CONFIDENCE_FLOOR = 0.4;
 const DETECTOR_VERSION = "v15.18";
@@ -25,9 +31,10 @@ const EVAL_CACHE_MAX_ENTRIES = 2000;
 const EVAL_CACHE_TRIM_TO = 1500;
 
 let cachedIngestConfig = null;
-let cachedApiKey = null;
-let cachedTmdbReadToken = null;
 let lastSemanticJudgeError = "";
+/** Why the AI judge is not answering, or "" when it is. Stored so the popup can show it. */
+let protectionIssue = null;
+let judgeFailureStreak = 0;
 let metricsCache = null;
 let metricsDirty = false;
 let metricsFlushTimer = null;
@@ -824,17 +831,33 @@ async function loadSecret(storageKey) {
     console.warn(`${LOG_PREFIX} Failed to load .env file`, error);
   }
 
-  throw new Error(`${storageKey} not found. Please configure it in the extension options page.`);
+  throw Object.assign(new Error(`${storageKey} not found. Please configure it in the extension options page.`), {
+    issue: "no-key",
+  });
 }
 
-async function loadOpenAiApiKey() {
-  if (!cachedApiKey) cachedApiKey = await loadSecret("OPENAI_API_KEY");
-  return cachedApiKey;
+// Read every time, so a key changed on the options page works at once.
+const loadOpenAiApiKey = () => loadSecret("OPENAI_API_KEY");
+const loadTmdbReadToken = () => loadSecret("TMDB_READ_ACCESS_TOKEN");
+
+function showProtectionBadge(issue) {
+  chrome.action.setBadgeBackgroundColor({ color: "#ff5e7e" });
+  chrome.action.setBadgeText({ text: issue ? "!" : "" });
 }
 
-async function loadTmdbReadToken() {
-  if (!cachedTmdbReadToken) cachedTmdbReadToken = await loadSecret("TMDB_READ_ACCESS_TOKEN");
-  return cachedTmdbReadToken;
+/** Call with the error when the judge fails, and without one when it answers. */
+async function reportJudgeHealth(error = null) {
+  const issue = error ? error.issue || "unreachable" : "";
+  judgeFailureStreak = issue ? judgeFailureStreak + 1 : 0;
+  if (issue === "unreachable" && judgeFailureStreak < UNREACHABLE_FAILURES_BEFORE_WARNING) return;
+  if (protectionIssue === null) {
+    const stored = await chrome.storage.local.get([PROTECTION_ISSUE_KEY]);
+    protectionIssue ??= stored[PROTECTION_ISSUE_KEY] || "";
+  }
+  if (issue === protectionIssue) return;
+  protectionIssue = issue;
+  showProtectionBadge(issue);
+  await chrome.storage.local.set({ [PROTECTION_ISSUE_KEY]: issue });
 }
 
 async function loadFalsePositiveIngestConfig() {
@@ -988,23 +1011,29 @@ function looksLikeShowPage(pageUrl, showName) {
     .every((token) => normalizedUrl.includes(token));
 }
 
-/**
- * fetch() rejects with a TypeError ("Failed to fetch") when the connection drops
- * or the request never leaves the machine. One retry covers a brief blip.
- */
-async function fetchWithNetworkRetry(url, init) {
-  try {
-    return await fetch(url, init);
-  } catch (error) {
-    if (error?.name !== "TypeError") throw error;
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    return fetch(url, init);
-  }
+function fetchWithTimeout(url, init = {}, timeoutMs = LOOKUP_TIMEOUT_MS) {
+  return fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
 }
 
-async function callOpenAI(messages, temperature = 0.2, extraBody = {}) {
+/**
+ * fetch() rejects with a TypeError ("Failed to fetch") when the connection drops
+ * or the request never leaves the machine. One retry covers a brief blip, and a
+ * busy or failing server (429, 5xx).
+ */
+async function fetchWithRetry(url, init, timeoutMs) {
+  try {
+    const response = await fetchWithTimeout(url, init, timeoutMs);
+    if (response.status !== 429 && !(response.status >= 500)) return response;
+  } catch (error) {
+    if (error?.name !== "TypeError") throw error;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  return fetchWithTimeout(url, init, timeoutMs);
+}
+
+async function callOpenAI(messages, temperature = 0.2, extraBody = {}, timeoutMs = STORY_GRAPH_TIMEOUT_MS) {
   const apiKey = await loadOpenAiApiKey();
-  const response = await fetchWithNetworkRetry("https://api.openai.com/v1/chat/completions", {
+  const response = await fetchWithRetry("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -1018,11 +1047,16 @@ async function callOpenAI(messages, temperature = 0.2, extraBody = {}) {
       temperature,
       ...extraBody,
     }),
-  });
+  }, timeoutMs);
 
   if (!response.ok) {
     const errorBody = await response.text();
-    throw new Error(`OpenAI API error ${response.status}: ${errorBody}`);
+    const issue = [401, 403].includes(response.status)
+      ? "bad-key"
+      : errorBody.includes("insufficient_quota")
+        ? "no-credit"
+        : "unreachable";
+    throw Object.assign(new Error(`OpenAI API error ${response.status}: ${errorBody}`), { issue });
   }
 
   const data = await response.json();
@@ -1037,7 +1071,7 @@ async function searchTmdbTitles(query) {
   const url = `https://api.themoviedb.org/3/search/multi?query=${encodeURIComponent(
     searchQuery
   )}&include_adult=false&language=en-US&page=1`;
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: "application/json",
@@ -1062,7 +1096,7 @@ async function searchTmdbTitles(query) {
 }
 
 async function fetchTmdbJson(url, token) {
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: "application/json",
@@ -1242,7 +1276,7 @@ async function fetchWikipediaEpisodes(showName, seasonNumber = null) {
   if (seasonNumber) {
     for (const searchName of names) {
       try {
-        const searchResp = await fetch(
+        const searchResp = await fetchWithTimeout(
           `https://en.wikipedia.org/w/api.php?action=opensearch` +
             `&search=${encodeURIComponent(`${searchName} season ${seasonNumber}`)}` +
             `&limit=6&format=json&origin=*`
@@ -1272,7 +1306,7 @@ async function fetchEpisodesFromTitle(title) {
   const base = `https://en.wikipedia.org/w/api.php?format=json&origin=*&page=${encodeURIComponent(title)}`;
   try {
     // Step 1: get section list to find the Episodes / Plot section index.
-    const sectionsResp = await fetch(`${base}&action=parse&prop=sections`);
+    const sectionsResp = await fetchWithTimeout(`${base}&action=parse&prop=sections`);
     if (!sectionsResp.ok) return null;
     const sectionsData = await sectionsResp.json();
     if (sectionsData.error) return null;
@@ -1282,7 +1316,7 @@ async function fetchEpisodesFromTitle(title) {
     if (!target) return null;
 
     // Step 2: fetch just that section as wikitext.
-    const sectionResp = await fetch(`${base}&action=parse&prop=wikitext&section=${target.index}`);
+    const sectionResp = await fetchWithTimeout(`${base}&action=parse&prop=wikitext&section=${target.index}`);
     if (!sectionResp.ok) return null;
     const sectionData = await sectionResp.json();
     const wikitext = sectionData.parse?.wikitext?.["*"] || "";
@@ -1437,7 +1471,11 @@ function hasStoryGraph(showContext) {
   return Boolean(showContext?.key_characters?.length || showContext?.character_deaths?.length);
 }
 
+/** How often each title was removed, so a build that was still running does not bring it back. */
+const showRemovals = new Map();
+
 async function handleShowAdded(showName, tmdbSelection = null) {
+  const removalsAtStart = showRemovals.get(showName);
   debugLog(`${LOG_PREFIX} SHOW_ADDED received`, { showName });
   let context;
   // True when any part of the story graph could not be built.
@@ -1502,6 +1540,7 @@ async function handleShowAdded(showName, tmdbSelection = null) {
     incomplete = true;
   }
   await updateShowContexts((showContexts) => {
+    if (showRemovals.get(showName) !== removalsAtStart) return false;
     // A failed, partial or empty rebuild must not replace a graph that already works.
     if (hasStoryGraph(showContexts[showName]) && (incomplete || !hasStoryGraph(context))) {
       incomplete = true;
@@ -1530,6 +1569,7 @@ async function handleShowAdded(showName, tmdbSelection = null) {
 
 async function handleShowRemoved(showName) {
   debugLog(`${LOG_PREFIX} SHOW_REMOVED received`, { showName });
+  showRemovals.set(showName, (showRemovals.get(showName) || 0) + 1);
   const showContexts = await updateShowContexts((contexts) => {
     delete contexts[showName];
   });
@@ -1825,7 +1865,8 @@ async function runSemanticJudge(showName, showContext, textToAnalyze, precedingC
       },
     ],
     0,
-    { response_format: { type: "json_object" } }
+    { response_format: { type: "json_object" } },
+    JUDGE_TIMEOUT_MS
   );
 
   const jsonCandidate = stripToJsonObject(raw);
@@ -2353,6 +2394,7 @@ async function handleSemanticCheck(
         const verdict = await runSemanticJudge(showName, showContext, text, precedingContext);
         llmCalls += 1;
         lastSemanticJudgeError = "";
+        void reportJudgeHealth();
         const shouldBlur = verdict.isSpoiler && verdict.confidence >= dynamicThreshold;
         debugLog(`${LOG_PREFIX} SEMANTIC_CHECK tier2 result`, {
           showName,
@@ -2388,6 +2430,7 @@ async function handleSemanticCheck(
         }
       } catch (error) {
         judgeFailed = true;
+        void reportJudgeHealth(error);
         const normalizedError = normalizeUnknownError(error);
         const message = normalizedError.message || "Unknown error";
         // One log per distinct failure. A missing key otherwise prints once per post.
@@ -2406,6 +2449,8 @@ async function handleSemanticCheck(
     } else if (judgeUnavailable) {
       finalVerdict = { ...finalVerdict, reason: "semantic-unavailable" };
     }
+    // Tells the page to check this post again later.
+    if (judgeFailed && !finalVerdict.isSpoiler) finalVerdict = { ...finalVerdict, checkFailed: true };
     debugLog(`${LOG_PREFIX} SEMANTIC_CHECK completed`, {
       cacheKey,
       verdict: finalVerdict,
@@ -2427,6 +2472,16 @@ async function handleSemanticCheck(
   }
 }
 
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  // A new key gets a fresh start; the next failed check brings the warning back.
+  if (areaName === "local" && changes.OPENAI_API_KEY?.newValue) void reportJudgeHealth();
+});
+
+// The badge does not survive a browser restart, but the stored issue does.
+void chrome.storage.local.get([PROTECTION_ISSUE_KEY]).then((stored) => {
+  if (protectionIssue === null && stored[PROTECTION_ISSUE_KEY]) showProtectionBadge(stored[PROTECTION_ISSUE_KEY]);
+});
+
 chrome.runtime.onMessage.addListener((message, sender) => {
   const { type, showName, textToAnalyze, sectionHint, containerTag, precedingContext } = message || {};
 
@@ -2438,7 +2493,10 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   });
 
   return (async () => {
-    if (type === "SHOW_ADDED" && showName) return handleShowAdded(showName, message?.tmdbSelection);
+    if (type === "SHOW_ADDED" && showName) {
+      acquireServiceWorkerKeepAlive();
+      return handleShowAdded(showName, message?.tmdbSelection).finally(releaseServiceWorkerKeepAlive);
+    }
     if (type === "SHOW_REMOVED" && showName) return handleShowRemoved(showName);
     if (type === "TMDB_SEARCH") return { results: await searchTmdbTitles(message?.query) };
     if (type === "SEMANTIC_CHECK") {

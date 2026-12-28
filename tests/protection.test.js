@@ -1,5 +1,5 @@
 /**
- * Checks that changing the shield list never silently drops protection.
+ * Checks that changing the shield list, or a failing AI, never silently drops protection.
  *
  *   node --test tests/protection.test.js
  *
@@ -30,6 +30,8 @@ function openAiReply(graph) {
 function loadBackground({ local = {}, openAi, seasons = 0 }) {
   Object.assign(local, { OPENAI_API_KEY: "test", TMDB_READ_ACCESS_TOKEN: "test" });
   let writes = 0;
+  let badge = "";
+  let onStorageChanged = () => {};
   const area = (store) => ({
     get: async (keys) =>
       structuredClone(Object.fromEntries([].concat(keys).filter((k) => k in store).map((k) => [k, store[k]]))),
@@ -46,7 +48,7 @@ function loadBackground({ local = {}, openAi, seasons = 0 }) {
   const sandbox = {
     console: quietConsole,
     fetch: async (url, init) => {
-      if (String(url).includes("api.openai.com")) return openAi(JSON.parse(init.body));
+      if (String(url).includes("api.openai.com")) return openAi(JSON.parse(init.body), init);
       if (seasons && String(url).includes("api.themoviedb.org")) return { ok: true, json: async () => tv };
       return { ok: false, status: 404, text: async () => "" };
     },
@@ -56,14 +58,26 @@ function loadBackground({ local = {}, openAi, seasons = 0 }) {
     clearInterval,
     crypto,
     URL,
+    AbortSignal,
     chrome: {
-      storage: { local: area(local), sync: area({}), onChanged: { addListener() {} } },
+      action: { setBadgeText: ({ text }) => (badge = text), setBadgeBackgroundColor() {} },
+      storage: { local: area(local), sync: area({}), onChanged: { addListener: (fn) => (onStorageChanged = fn) } },
       runtime: { onMessage: { addListener() {} }, getPlatformInfo: async () => ({}) },
     },
   };
   vm.createContext(sandbox);
   vm.runInContext(`${readSource("background.js")};globalThis.api = { handleShowAdded, handleShowRemoved, handleSemanticCheck };`, sandbox);
-  return { ...sandbox.api, local, graphWrites: () => writes };
+  return {
+    ...sandbox.api,
+    local,
+    graphWrites: () => writes,
+    badge: () => badge,
+    saveKey: async (key) => {
+      local.OPENAI_API_KEY = key;
+      onStorageChanged({ OPENAI_API_KEY: { newValue: key } }, "local");
+      await wait(20);
+    },
+  };
 }
 
 const serverError = { ok: false, status: 500, text: async () => "down" };
@@ -214,6 +228,94 @@ test("a successful re-add replaces the old story graph", async () => {
   assert.deepEqual([...bg.local.showContexts.Show.key_characters], GOOD_GRAPH.key_characters);
 });
 
+test("a title removed while its story graph is being built stays removed", async () => {
+  const bg = loadBackground({
+    openAi: async () => {
+      await wait(30);
+      return openAiReply(GOOD_GRAPH);
+    },
+  });
+  const adding = bg.handleShowAdded("Show");
+  await wait(5);
+  await bg.handleShowRemoved("Show");
+  await adding;
+  assert.deepEqual(Object.keys(bg.local.showContexts), []);
+});
+
+// --- background.js: when the AI cannot answer ---
+
+const httpError = (status, body = "") => ({ ok: false, status, text: async () => body });
+const notSpoiler = () => openAiReply({ isSpoiler: false, confidence: 0.1 });
+let postNumber = 0;
+/** Checks a new post that only the AI can judge. */
+const checkPost = (bg) =>
+  bg.handleSemanticCheck(`Severance has me hooked, thought number ${(postNumber += 1)} about that office.`, "", "", "P", "", ["Severance"]);
+
+test("a rejected key and an empty account are reported straight away, and cleared once the AI answers", async () => {
+  for (const [response, issue] of [
+    [httpError(401), "bad-key"],
+    [httpError(429, '{"error":{"code":"insufficient_quota"}}'), "no-credit"],
+  ]) {
+    let reply = response;
+    const bg = loadBackground({ openAi: async () => reply });
+    const verdict = await checkPost(bg);
+    await wait(20);
+    assert.equal(verdict.checkFailed, true);
+    assert.equal(bg.local.protectionIssue, issue);
+    assert.equal(bg.badge(), "!");
+    reply = notSpoiler();
+    assert.ok(!(await checkPost(bg)).checkFailed);
+    await wait(20);
+    assert.equal(bg.local.protectionIssue, "");
+    assert.equal(bg.badge(), "");
+  }
+});
+
+test("one dropped connection is not reported, several in a row are", async () => {
+  const bg = loadBackground({ openAi: async () => httpError(500) });
+  await checkPost(bg);
+  await wait(20);
+  assert.ok(!bg.local.protectionIssue);
+  await Promise.all([checkPost(bg), checkPost(bg)]);
+  await wait(20);
+  assert.equal(bg.local.protectionIssue, "unreachable");
+});
+
+test("a brief OpenAI error is retried", async () => {
+  let calls = 0;
+  const bg = loadBackground({ openAi: async () => ((calls += 1) === 1 ? httpError(503) : notSpoiler()) });
+  assert.ok(!(await checkPost(bg)).checkFailed);
+  assert.equal(calls, 2);
+});
+
+test("OpenAI calls have a time limit", async () => {
+  let signal;
+  const bg = loadBackground({
+    openAi: async (body, init) => {
+      signal = init.signal;
+      return notSpoiler();
+    },
+  });
+  await checkPost(bg);
+  assert.ok(signal instanceof AbortSignal);
+});
+
+test("a new key is used at once and clears the warning", async () => {
+  const used = [];
+  const bg = loadBackground({
+    openAi: async (body, init) => {
+      used.push(init.headers.Authorization);
+      return used.length === 1 ? httpError(401) : notSpoiler();
+    },
+  });
+  await checkPost(bg);
+  await wait(20);
+  await bg.saveKey("new-key");
+  assert.equal(bg.local.protectionIssue, "");
+  await checkPost(bg);
+  assert.deepEqual(used, ["Bearer test", "Bearer new-key"]);
+});
+
 // --- content.js: the check queue ---
 
 class FakeElement {
@@ -268,7 +370,8 @@ function loadPage(count, host = "news.example") {
     Node: {},
     IntersectionObserver: FakeObserver,
     MutationObserver: FakeObserver,
-    setTimeout,
+    // Waits of 5 seconds or more are cut short.
+    setTimeout: (fn, ms) => setTimeout(fn, ms >= 5000 ? 100 : ms),
     clearTimeout,
     URL,
     location: { hostname: host, pathname: "/", href: `https://${host}/` },
@@ -303,14 +406,18 @@ function loadPage(count, host = "news.example") {
   return {
     ...sandbox.api,
     posts,
-    changeStorage: (key, areaName) => onStorageChanged({ [key]: {} }, areaName),
+    changeStorage: (key, areaName, change = {}) => onStorageChanged({ [key]: change }, areaName),
     checkCount: () => checks,
-    answerAll: async () => {
+    answerAll: async (answer = { ok: true, data: { isSpoiler: false } }) => {
       for (let quiet = 0; quiet < 3; ) {
         quiet = waiting.length ? 0 : quiet + 1;
-        waiting.splice(0).forEach((resolve) => resolve({ ok: true, data: { isSpoiler: false } }));
+        waiting.splice(0).forEach((resolve) => resolve(answer));
         await wait(50);
       }
+    },
+    answerOnce: async (answer) => {
+      waiting.splice(0).forEach((resolve) => resolve(answer));
+      await wait(10);
     },
   };
 }
@@ -330,6 +437,38 @@ test("a check already running when the list changes is run again", async () => {
   await page.answerAll();
   assert.equal(page.checkCount(), 2);
   assert.ok(isChecked(page.posts[0]));
+});
+
+test("a post whose check failed is checked again later", async () => {
+  for (const failure of [{ ok: true, data: { isSpoiler: false, checkFailed: true } }, { ok: false, error: "down" }]) {
+    const page = loadPage(2);
+    await page.answerOnce(failure);
+    assert.equal(page.checkCount(), 2);
+    await wait(600);
+    assert.equal(page.checkCount(), 4, "both posts are sent again");
+    await page.answerAll();
+    await wait(600);
+    assert.equal(page.checkCount(), 4, "and left alone once answered");
+  }
+});
+
+test("saving a new key rechecks only the posts whose check failed", async () => {
+  const page = loadPage(3);
+  await page.answerAll();
+  const failed = page.posts[0];
+  failed.setAttribute("data-plot-armor-check-failed", "1");
+  page.changeStorage("OPENAI_API_KEY", "local", { newValue: "new-key" });
+  await page.answerAll();
+  await wait(400);
+  await page.answerAll();
+  assert.equal(page.checkCount(), 4);
+});
+
+test("a post already being checked is not sent twice", async () => {
+  const page = loadPage(1);
+  page.enqueueEvaluation(page.posts[0], true);
+  await page.answerAll();
+  assert.equal(page.checkCount(), 1);
 });
 
 test("pausing or enabling a title rechecks open pages", async () => {
