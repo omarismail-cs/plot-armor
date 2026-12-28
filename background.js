@@ -1583,7 +1583,14 @@ const EXPLICIT_DEATH_HEDGE_REGEX = /\b(?:not|never|almost|nearly|isn|wasn|doesn|
  * is left to the semantic judge.
  */
 function hasExplicitNamedDeath(text, victims) {
-  const padded = ` ${normalizeForMatch(text)} `;
+  // One sentence at a time, so "I could not believe it. Ned Stark is executed" is not read as hedged.
+  return String(text || "")
+    .split(/(?<=[.!?])\s+|\n+/)
+    .some((sentence) => sentenceStatesNamedDeath(sentence, victims));
+}
+
+function sentenceStatesNamedDeath(sentence, victims) {
+  const padded = ` ${normalizeForMatch(sentence)} `;
   return victims.some((aliases) =>
     aliases.some((name) => {
       if (!padded.includes(` ${name} `)) return false;
@@ -2108,9 +2115,15 @@ async function handleSemanticCheck(
     }
 
     // Runs before every hard-allow: words like "IMAX" or "opening weekend" must not hide a stated death.
-    const namedDeathShow =
+    const findNamedDeathShow = (isUsableName) =>
       EXPLICIT_DEATH_WORD_REGEX.test(text) &&
-      protectedShows.find((showName) => hasExplicitNamedDeath(text, getDeathVictims(showContexts[showName])));
+      protectedShows.find((showName) =>
+        hasExplicitNamedDeath(
+          text,
+          getDeathVictims(showContexts[showName]).map((aliases) => aliases.filter(isUsableName))
+        )
+      );
+    const namedDeathShow = findNamedDeathShow((name) => name.includes(" "));
     if (namedDeathShow) {
       return finishCheck({
         isSpoiler: true,
@@ -2123,22 +2136,28 @@ async function handleSemanticCheck(
       });
     }
 
-    // Judged on the post alone: a neighbouring comment must not mark this one as safe.
-    if (isDeterministicNonFictionSnippet(text)) {
+    // A one-word name is ambiguous ("Logan dies" vs "kills Logan's box office record"),
+    // so neither block nor hard-allow it: the LLM decides.
+    const possibleDeathShow = findNamedDeathShow((name) => !name.includes(" "));
+
+    // The post itself must look safe. Preceding text can veto that but never cause it,
+    // so a neighbouring comment cannot mark this one as safe.
+    const isSafe = (rule) => !possibleDeathShow && rule(text, protectedShows) && rule(scanScope, protectedShows);
+    if (isSafe(isDeterministicNonFictionSnippet)) {
       return hardAllow("deterministic-nonfiction-copy", "tier0-hard-allow", 0.02);
     }
-    if (canHardAllowSportsCommentary(text)) return hardAllow("deterministic-sports-commentary");
-    if (canHardAllowProductionExhibition(text)) return hardAllow("deterministic-production-exhibition");
-    if (canHardAllowCareerAdvice(text, protectedShows)) return hardAllow("deterministic-career-advice");
-    if (canHardAllowGamingMmoPost(text, protectedShows)) return hardAllow("deterministic-gaming-mmo");
-    if (canHardAllowPromoTrailer(text, protectedShows)) return hardAllow("deterministic-promo-trailer");
-    if (isFranchiseBusinessMetaContext(text)) return hardAllow("deterministic-franchise-business-meta");
+    if (isSafe((scope) => canHardAllowSportsCommentary(scope))) return hardAllow("deterministic-sports-commentary");
+    if (isSafe(canHardAllowProductionExhibition)) return hardAllow("deterministic-production-exhibition");
+    if (isSafe(canHardAllowCareerAdvice)) return hardAllow("deterministic-career-advice");
+    if (isSafe(canHardAllowGamingMmoPost)) return hardAllow("deterministic-gaming-mmo");
+    if (isSafe(canHardAllowPromoTrailer)) return hardAllow("deterministic-promo-trailer");
+    if (isSafe(isFranchiseBusinessMetaContext)) return hardAllow("deterministic-franchise-business-meta");
 
     const tier1ByShow = {};
     const matchedShows = protectedShows.filter((showName) => {
       const analysis = tier1AnalyzeShow(scanScope, showContexts[showName], showName);
       tier1ByShow[showName] = analysis;
-      return analysis.isMatch;
+      return analysis.isMatch || showName === possibleDeathShow;
     });
     debugLog(`${LOG_PREFIX} SEMANTIC_CHECK tier1 result`, {
       textLength: text.length,
@@ -2146,10 +2165,10 @@ async function handleSemanticCheck(
       matchedShows,
     });
 
-    if (canHardAllowBoxOfficeDiscussion(text)) {
+    if (!possibleDeathShow && canHardAllowBoxOfficeDiscussion(text)) {
       return hardAllow("deterministic-box-office", "tier1-hard-allow");
     }
-    if (canHardAllowUnrelatedPersonalPost(text, protectedShows)) {
+    if (!possibleDeathShow && canHardAllowUnrelatedPersonalPost(text, protectedShows)) {
       return hardAllow("deterministic-unrelated-personal", "tier1-hard-allow");
     }
 
@@ -2208,7 +2227,7 @@ async function handleSemanticCheck(
     });
     const dynamicThreshold = getDynamicThreshold(signals.riskScore);
 
-    if (signals.hardAllow.matched) {
+    if (signals.hardAllow.matched && !possibleDeathShow) {
       return finishCheck({
         isSpoiler: false,
         confidence: 0.05,
