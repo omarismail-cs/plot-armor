@@ -1748,12 +1748,13 @@ function distinctiveTokens(name) {
  */
 function matchTitle(text, showName) {
   const plain = (value) => String(value || "").toLowerCase().replace(/’/g, "'").normalize("NFD").replace(/\p{M}/gu, "");
-  const spaced = (value) => ` ${normalizeForMatch(value).replace(/\band\b/g, " ").replace(/\s+/g, " ").trim()} `;
+  const spaced = (value) => ` ${normalizeForMatch(value.replace(/&/g, " and "))} `;
   // "Spider-Man", "Grey's" and "S.H.I.E.L.D." are also written "Spiderman", "Greys" and "SHIELD".
   const joined = (value) => spaced(value.replace(/[-'.*·;]/g, ""));
   const title = plain(showName).trim();
   const spacedText = spaced(plain(text));
-  const joinedText = joined(plain(text));
+  // The second copy drops possessives, for "Greys Anatomy's finale".
+  const joinedText = joined(plain(text)) + joined(plain(text).replace(/'s\b/g, ""));
   // A lone short or generic word ("It", "Show") says nothing about the title.
   const isUsable = (phrase) =>
     phrase.trim().includes(" ") || (phrase.trim().length >= 4 && !TIER1_TOKEN_BLOCKLIST.has(phrase.trim()));
@@ -1765,7 +1766,7 @@ function matchTitle(text, showName) {
     return { isMentioned: true, terms: title.includes(" ") ? [title, ...distinctiveTokens(title)] : [title] };
   }
 
-  const withoutSequel = (value) => value.replace(/\s+(?:part\s+\w+|\d+|i{2,3}|iv|vi{0,3}|ix|x)$/, "");
+  const withoutSequel = (value) => value.replace(/\s+(?:part\s+\w+|(?:vol(?:ume|\.)?\s+)?\d+|i{2,3}|iv|vi{0,3}|ix|x)$/, "");
   // "Last of Us" and "Mandalorian" are clear without "The"; "bear" and "boys" are not.
   const withoutThe = (value) => value.replace(/^the\s+(?=\S+\s|\S{7})/, "");
   const [main, ...subtitles] = wikiShortName(title).split(/:\s+|\s+[-–—]\s+/);
@@ -2181,7 +2182,8 @@ function pickBestEvaluationText(text, matchedShows, showContexts) {
     let maxMatchCount = 0;
     matchedShows.forEach((showName) => {
       const analysis = tier1AnalyzeShow(snippet, showContexts[showName], showName);
-      maxMatchCount = Math.max(maxMatchCount, analysis.matchedCount || 0);
+      // A short form of the title is a match without counting as evidence.
+      maxMatchCount = Math.max(maxMatchCount, analysis.matchedCount || Number(analysis.isMatch));
     });
 
     let score = maxMatchCount * 0.2;
@@ -2519,7 +2521,8 @@ healthUpdate = chrome.storage.local
 // Starts this worker with the browser, so the line above runs.
 chrome.runtime.onStartup.addListener(() => {});
 
-chrome.runtime.onMessage.addListener((message, sender) => {
+// Replies through sendResponse: only recent Chrome versions accept a returned promise.
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const { type, showName, textToAnalyze, sectionHint, containerTag, precedingContext } = message || {};
 
   debugLog(`${LOG_PREFIX} message received`, {
@@ -2529,7 +2532,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
     sender: sender?.url || "unknown",
   });
 
-  return (async () => {
+  (async () => {
     if (type === "SHOW_ADDED" && showName) {
       acquireServiceWorkerKeepAlive();
       return handleShowAdded(showName, message?.tmdbSelection).finally(releaseServiceWorkerKeepAlive);
@@ -2604,5 +2607,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
         details: normalizedError.details,
       });
       return { ok: false, error: normalizedError.message };
-    });
+    })
+    .then(sendResponse);
+  return true; // Keeps the channel open until the reply is ready.
 });
