@@ -860,7 +860,7 @@ function reportJudgeHealth(error = null, version = keyVersion) {
       const storedIssue = stored[PROTECTION_ISSUE_KEY] || "";
       const storedFailures = stored[JUDGE_FAILURES_KEY] || 0;
       const failures = error ? Math.min(storedFailures + 1, UNREACHABLE_FAILURES_BEFORE_WARNING) : 0;
-      let issue = error ? error.issue || "unreachable" : "";
+      let issue = !error ? "" : !error.issue || error.issue === "rejected" ? "unreachable" : error.issue;
       if (issue === "unreachable" && failures < UNREACHABLE_FAILURES_BEFORE_WARNING) issue = storedIssue;
       if (issue === storedIssue && failures === storedFailures) return;
       await chrome.storage.local.set({ [PROTECTION_ISSUE_KEY]: issue, [JUDGE_FAILURES_KEY]: failures });
@@ -1069,9 +1069,9 @@ async function callOpenAI(messages, temperature = 0.2, extraBody = {}, timeoutMs
       ? "bad-key"
       : errorBody.includes("insufficient_quota")
         ? "no-credit"
-        : response.status === 429 || response.status >= 500
+        : [404, 429].includes(response.status) || response.status >= 500 // 404: the model is gone.
           ? "unreachable"
-          : undefined; // Something about this one request.
+          : "rejected"; // Something about this one request.
     throw Object.assign(new Error(`OpenAI API error ${response.status}: ${errorBody}`), { issue });
   }
 
@@ -1492,8 +1492,9 @@ const showRemovals = new Map();
 
 async function handleShowAdded(showName, tmdbSelection = null) {
   const removalsAtStart = showRemovals.get(showName);
-  const keyVersionAtStart = keyVersion;
+  let keyVersionAtStart = keyVersion;
   let aiError = null;
+  const isAiIssue = (error) => Boolean(error?.issue) && error.issue !== "rejected";
   debugLog(`${LOG_PREFIX} SHOW_ADDED received`, { showName });
   let context;
   // True when any part of the story graph could not be built.
@@ -1524,12 +1525,13 @@ async function handleShowAdded(showName, tmdbSelection = null) {
         total: cappedSeasons.length,
       });
 
+      keyVersionAtStart = keyVersion;
       const seasonContexts = await Promise.all(
         cappedSeasons.map((n, i) =>
           learnShowContext(showName, tmdbContext, n, wikiResults[i] || null).catch((err) => {
             console.warn(`${LOG_PREFIX} Season ${n} context failed`, { err });
             incomplete = true;
-            aiError ??= err;
+            if (!isAiIssue(aiError)) aiError = err;
             return createFallbackContext();
           })
         )
@@ -1542,6 +1544,7 @@ async function handleShowAdded(showName, tmdbSelection = null) {
         showName,
         found: Boolean(wikiEpisodes),
       });
+      keyVersionAtStart = keyVersion;
       context = await learnShowContext(showName, tmdbContext, null, wikiEpisodes);
     }
   } catch (error) {
@@ -1550,7 +1553,7 @@ async function handleShowAdded(showName, tmdbSelection = null) {
     incomplete = true;
     aiError = error;
   }
-  if (!aiError || aiError.issue) void reportJudgeHealth(aiError, keyVersionAtStart);
+  if (!aiError || isAiIssue(aiError)) void reportJudgeHealth(aiError, keyVersionAtStart);
 
   // Store TMDB character/actor names directly so Tier 1 can match on them
   // regardless of what the story graph includes.
@@ -2468,13 +2471,15 @@ async function handleSemanticCheck(
           console.error(`${LOG_PREFIX} semantic judge failed: ${message}`);
         }
         // The AI is out of reach for every title, so do not ask about the next one.
-        if (error?.issue) break;
+        if (error?.issue && error.issue !== "rejected") break;
       }
     }
 
     // A thrown judge used to be stored as "not a spoiler", so a cold start with no
     // key (or a 401) stuck those posts until DETECTOR_VERSION changed.
-    void reportJudgeHealth(judgeError, keyVersionAtStart);
+    // One refused request says nothing about the AI if it judged another title.
+    const isRefusalOnly = judgeError?.issue === "rejected" && llmCalls > 0;
+    void reportJudgeHealth(isRefusalOnly ? null : judgeError, keyVersionAtStart);
     const judgeUnavailable = judgeError && llmCalls === 0;
     if (!judgeError) {
       storeEvalCacheVerdict(cacheKey, finalVerdict);
