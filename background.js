@@ -1546,11 +1546,11 @@ async function handleShowAdded(showName, tmdbSelection = null) {
       incomplete = true;
       return false;
     }
-    // Without a TMDB answer, keep the cast names we already had.
-    if (!tmdbContext) {
-      const { tmdb_character_names, tmdb_actor_names } = showContexts[showName] || {};
-      Object.assign(context, { tmdb_character_names, tmdb_actor_names });
-    }
+    // TMDB sent no cast this time: keep the names we already had.
+    ["tmdb_character_names", "tmdb_actor_names"].forEach((key) => {
+      const known = showContexts[showName]?.[key];
+      if (!context[key]?.length && known?.length) context[key] = known;
+    });
     showContexts[showName] = context;
   });
   debugLog(`${LOG_PREFIX} SHOW_ADDED stored story graph`, {
@@ -1720,42 +1720,47 @@ function distinctiveTokens(name) {
 }
 
 /**
- * Terms showing that the text names this title. Titles match as whole phrases, never word by word:
- * "last" is not "The Last of Us". People also shorten titles, so the part before a colon, a long
- * subtitle and the title without its sequel number count too.
+ * Whether the text names this title. Titles match as whole phrases, never word by word:
+ * "last" is not "The Last of Us". People also shorten titles, so a few short forms count too.
+ * `terms` is evidence for a hard-block, so only the title as written adds any. Short forms can be
+ * everyday phrases ("brand new day"): they only bring the text to the LLM.
  */
 function matchTitle(text, showName) {
-  const title = String(showName || "").toLowerCase().trim();
+  const plain = (value) => String(value || "").toLowerCase().replace(/’/g, "'").normalize("NFD").replace(/\p{M}/gu, "");
   const spaced = (value) => ` ${normalizeForMatch(value).replace(/\band\b/g, " ").replace(/\s+/g, " ").trim()} `;
-  // "Spider-Man" and "Grey's" are also written "Spiderman" and "Greys".
-  const joined = (value) => spaced(value.replace(/[-'’]/g, ""));
-  const spacedText = spaced(text);
-  const joinedText = joined(String(text || ""));
-  const isNamed = (phrase) => {
-    const normalized = spaced(phrase);
-    const word = normalized.trim();
-    // A lone short or generic word ("It", "Show") says nothing about the title.
-    if (!word.includes(" ") && (word.length < 4 || TIER1_TOKEN_BLOCKLIST.has(word))) return false;
-    return spacedText.includes(normalized) || joinedText.includes(joined(phrase));
-  };
+  // "Spider-Man", "Grey's" and "S.H.I.E.L.D." are also written "Spiderman", "Greys" and "SHIELD".
+  const joined = (value) => spaced(value.replace(/[-'.*·;]/g, ""));
+  const title = plain(showName).trim();
+  const spacedText = spaced(plain(text));
+  const joinedText = joined(plain(text));
+  // A lone short or generic word ("It", "Show") says nothing about the title.
+  const isUsable = (phrase) =>
+    phrase.trim().includes(" ") || (phrase.trim().length >= 4 && !TIER1_TOKEN_BLOCKLIST.has(phrase.trim()));
+  const isNamed = (phrase) =>
+    (isUsable(spaced(phrase)) && spacedText.includes(spaced(phrase))) ||
+    (isUsable(joined(phrase)) && joinedText.includes(joined(phrase)));
 
-  if (isNamed(title)) {
-    // Only the exact multi-word title counts as strong evidence (several terms) for a hard-block.
-    const isExact = title.includes(" ") && normalizeForMatch(text).includes(normalizeForMatch(title));
-    return isExact ? [title, ...distinctiveTokens(title)] : [title];
+  if (title && spacedText.includes(spaced(title)) && isUsable(spaced(title))) {
+    return { isMentioned: true, terms: title.includes(" ") ? [title, ...distinctiveTokens(title)] : [title] };
   }
 
-  const withoutSequel = (value) => value.replace(/\s+(?:part\s+\w+|\d+|i{2,3}|iv|vi{0,3})$/, "");
-  const [main, ...subtitles] = title.split(/:\s+|\s+[-–—]\s+/);
-  // Short subtitles such as "Part Two" or "For Good" are everyday phrases.
-  const shortForms = [withoutSequel(main), ...subtitles.filter((part) => !part.includes(" ") || part.length >= 10)];
-  return shortForms.filter(isNamed);
+  const withoutSequel = (value) => value.replace(/\s+(?:part\s+\w+|\d+|i{2,3}|iv|vi{0,3}|ix|x)$/, "");
+  // "Last of Us" and "Mandalorian" are clear without "The"; "bear" and "boys" are not.
+  const withoutThe = (value) => value.replace(/^the\s+(?=\S+\s|\S{7})/, "");
+  const [main, ...subtitles] = wikiShortName(title).split(/:\s+|\s+[-–—]\s+/);
+  const clearSubtitles = subtitles
+    .filter((part) => !/^(?:part|chapter|episode|season|volume|vol\.?|book)\s+\S+$/.test(part))
+    .map(withoutSequel)
+    // Short ones such as "For Good" are everyday phrases.
+    .filter((part) => !part.includes(" ") || part.length >= 10);
+  const shortForms = [wikiShortName(title), withoutSequel(main), ...clearSubtitles].map(withoutThe);
+  return { isMentioned: [title, ...shortForms].some(isNamed), terms: [] };
 }
 
 function tier1AnalyzeShow(textToAnalyze, showContext, showName = "") {
   const normalizedText = normalizeForMatch(textToAnalyze);
   const entities = extractContextTerms(showContext);
-  const matchedTerms = matchTitle(textToAnalyze, showName);
+  const { isMentioned, terms: matchedTerms } = matchTitle(textToAnalyze, showName);
 
   entities.forEach((entity) => {
     const full = String(entity || "").toLowerCase().trim();
@@ -1781,7 +1786,7 @@ function tier1AnalyzeShow(textToAnalyze, showContext, showName = "") {
   }
 
   return {
-    isMatch: matchedTerms.length > 0,
+    isMatch: isMentioned || matchedTerms.length > 0,
     matchedTerms,
     matchedCount: matchedTerms.length,
   };
