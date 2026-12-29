@@ -94,6 +94,7 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
     id: 1,
     name: "Show",
     seasons: Array.from({ length: seasons }, (_, i) => ({ season_number: i + 1 })),
+    episodes: [{ name: "Pilot", overview: "It begins.", episode_number: 1 }],
   };
   const sandbox = {
     console: quietConsole,
@@ -107,7 +108,7 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
       if (url === `${EXTENSION_URL}.env`) return { ok: Boolean(env), text: async () => env };
       if (url === "https://reports.example/") return reports(JSON.parse(init.body).report, init);
       if (String(url).includes("wikipedia.org")) return answerAsWikipedia(new URL(url).searchParams, wiki);
-      if (details.isCutShort && String(url).includes("/season/")) return { ok: false, status: 503 };
+      if (details.isCutShort && String(url).includes("/season/")) return { ok: false, status: details.isCutShort };
       if (seasons && String(url).includes("api.themoviedb.org")) return { ok: true, json: async () => tv };
       return { ok: false, status: 404, text: async () => "" };
     },
@@ -427,6 +428,8 @@ test("the right Wikipedia page is used for each kind of title", async () => {
   assert.match(findPlotSection(`== Synopsis ==\nShort.\n== Episodes ==\n=== Season 2 ===\nSecond. ${PLOT}`, 2), /Second/);
   assert.match(findPlotSection(`== Episodes ==\nTable\n${section("Plot", "Real.")}`), /Real/);
 
+  assert.match(findPlotSection(`${section("Plot", "Real.")}== Production ==\n=== Episode titles ===\nTrivia. ${PLOT}`), /Real/);
+
   wiki = { pages: { "Fargo (TV series)": section("Plot", "Series."), "Fargo (film)": section("Plot", "Film."), Fargo: section("Plot", "City.") } };
   assert.match((await fetchWikipediaPlots("Fargo", [null], { mediaType: "movie", movieYear: "1996" }))[0], /Film/);
   assert.match((await fetchWikipediaPlots("Fargo", [null], { mediaType: "tv" }))[0], /Series/);
@@ -435,8 +438,8 @@ test("the right Wikipedia page is used for each kind of title", async () => {
   const long = (n) => `Show (British TV series) series ${n}`;
   wiki = {
     pages: { [long(1)]: section("Episodes", "One."), [long(2)]: section("Episodes", "Two."), "Show Boat season 3": section("Episodes", "Boat."), "Show (TV series)": section("Episodes", "All.") },
-    redirects: [{ from: "Show season 3", to: "Show (TV series)" }],
-    found: ["Show Boat season 3", "Show season 3", long(1), long(2)],
+    redirects: [3, 2].map((n) => ({ from: `Show season ${n}`, to: "Show (TV series)" })),
+    found: ["Show Boat season 3", "Show season 3", "Show season 2", long(1), long(2)],
   };
   const plots = await fetchWikipediaPlots("Show", [1, 2, 3], { mediaType: "tv" });
   assert.match(plots[0], /One/);
@@ -455,7 +458,7 @@ test("news the AI keeps failing on is paid for three times, until there is newer
   world.plot += " And stays.";
   delete world.answer;
   world.graph = NEW_GRAPH;
-  await look(25);
+  await look(24 * 7);
   assert.deepEqual(characters(), NEW_GRAPH.key_characters);
 });
 
@@ -475,12 +478,20 @@ test("a missing credit does not use up the tries for news", async () => {
 test("half an answer from TMDB is not news", async () => {
   const world = { plot: PLOT, graph: GOOD_GRAPH };
   const details = {};
-  const { requests, look } = await loadWithOldStory({ world, details });
-  details.isCutShort = true;
+  const { bg, requests, look } = await loadWithOldStory({ world, details });
+  // TMDB refuses for a moment.
+  details.isCutShort = 503;
   await look(24 * 7 + 1);
-  details.isCutShort = false;
+  assert.equal(bg.local.storyChecks.Show.failures, undefined);
+  details.isCutShort = 0;
   await look(2);
   assert.equal(requests.length, 0);
+  // A season without a page is not a failure, so the title is not asked about every hour.
+  details.isCutShort = 404;
+  await look(24 * 7 + 1);
+  assert.equal(requests.length, 1);
+  assert.equal(bg.local.storyChecks.Show.failures, undefined);
+  assert.ok(bg.local.storyChecks.Show.source);
 });
 
 test("one refusal by Wikipedia pauses every title, and a check keeps what another title just saved", async () => {
@@ -493,7 +504,8 @@ test("one refusal by Wikipedia pauses every title, and a check keeps what anothe
   Object.defineProperty(world, "plot", { configurable: true, get: () => ((asked += 1), { ok: false, status: 503 }) });
   await look(24 * 7 + 1);
   assert.equal(asked, 1);
-  assert.equal(bg.local.storyChecks.Other.nextAt, bg.local.storyChecks.Show.nextAt);
+  // "Other" was never checked, so it went first. Next time it is the other way round.
+  assert.equal(minutesAway(bg.local.storyChecks.Other.nextAt - bg.local.storyChecks.Show.nextAt + Date.now()), 1);
 
   bg.sync.protectedShows = ["Show"];
   Object.defineProperty(world, "plot", {
@@ -506,6 +518,19 @@ test("one refusal by Wikipedia pauses every title, and a check keeps what anothe
   assert.equal(bg.local.storyChecks.New.source, "saved meanwhile");
   bg.sync.protectedShows = [];
   await bg.sendMessage({ type: "SHOW_REMOVED", showName: "Show" });
+  assert.equal(bg.local.storyChecks.Show, undefined);
+});
+
+test("a title removed while Wikipedia is refusing leaves no check behind", async () => {
+  const world = { plot: PLOT, graph: GOOD_GRAPH };
+  const { bg, look } = await loadWithOldStory({ world });
+  let refusals = 0;
+  world.plot = { ok: false, status: 429, headers: { get: () => ((refusals += 1), "0.05") } };
+  await look(24 * 7 + 1);
+  assert.ok(refusals, "still waiting for Wikipedia");
+  bg.sync.protectedShows = [];
+  await bg.sendMessage({ type: "SHOW_REMOVED", showName: "Show" });
+  await wait(200);
   assert.equal(bg.local.storyChecks.Show, undefined);
 });
 

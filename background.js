@@ -1176,14 +1176,18 @@ async function searchTmdbTitles(query) {
     }));
 }
 
-async function fetchTmdbJson(url, token) {
+/** `onFailure` is not called for a page that does not exist. */
+async function fetchTmdbJson(url, token, onFailure = () => {}) {
   const response = await fetchWithTimeout(url, {
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: "application/json",
     },
   });
-  if (!response.ok) return null;
+  if (!response.ok) {
+    if (response.status !== 404) onFailure();
+    return null;
+  }
   return response.json();
 }
 
@@ -1202,7 +1206,9 @@ async function fetchTmdbMediaContext(mediaType, id) {
     mediaType === "tv"
       ? `https://api.themoviedb.org/3/tv/${id}/aggregate_credits?language=en-US`
       : `https://api.themoviedb.org/3/movie/${id}/credits?language=en-US`;
-  const credits = await fetchTmdbJson(creditsUrl, token);
+  let isPartial = false;
+  const markPartial = () => (isPartial = true);
+  const credits = await fetchTmdbJson(creditsUrl, token, markPartial);
   const keywordPayload = await fetchTmdbJson(
     `https://api.themoviedb.org/3/${mediaType}/${id}/keywords`,
     token
@@ -1246,7 +1252,6 @@ async function fetchTmdbMediaContext(mediaType, id) {
   let episodeTitles = [];
   let episodeSummaries = [];
   let mainSeasonNumbers = [];
-  let isPartial = !credits;
   if (mediaType === "tv" && Array.isArray(details?.seasons)) {
     const seasonNumbers = details.seasons
       .map((season) => season?.season_number)
@@ -1260,12 +1265,11 @@ async function fetchTmdbMediaContext(mediaType, id) {
       seasonNumbers.map((seasonNumber) =>
         fetchTmdbJson(
           `https://api.themoviedb.org/3/tv/${id}/season/${seasonNumber}?language=en-US`,
-          token
+          token,
+          markPartial
         )
       )
     );
-
-    isPartial ||= seasonPayloads.some((season) => !season);
 
     const allEpisodes = seasonPayloads.flatMap((season) =>
       Array.isArray(season?.episodes) ? season.episodes : []
@@ -1389,7 +1393,7 @@ async function fetchWikipediaPages(names, isRightPage) {
       rvslots: "main",
       titles: titles.slice(i, i + WIKIPEDIA_PAGES_AT_ONCE).join("|"),
     });
-    content.query.pages.forEach((page) => texts.set(page.title, page.revisions?.[0]?.slots?.main?.content || ""));
+    (content.query?.pages || []).forEach((page) => texts.set(page.title, page.revisions?.[0]?.slots?.main?.content || ""));
   }
   return new Map(found.map((name) => [name, texts.get(realName(name))]));
 }
@@ -1406,9 +1410,11 @@ function readSection(wikitext, headings, heading) {
 function findPlotSection(wikitext, season = null) {
   const text = String(wikitext || "");
   const headings = [...text.matchAll(/^(={2,6})\s*(.+?)\s*\1\s*$/gm)];
-  const named = (regex) => headings.filter(([, , line]) => regex.test(line));
-  // A short synopsis often comes before the episodes, which say more.
-  const sections = [...named(/^Episodes?/i), ...named(/^(Plot|Synopsis|Season overview)/i)];
+  // A short synopsis often comes before the episodes, which say more. Deeper down, "Episode titles" is about production.
+  const sections = [
+    ...headings.filter(([, marks, line]) => marks === "==" && /^Episodes?\b/i.test(line)),
+    ...headings.filter(([, , line]) => /^(Plot|Synopsis|Season overview)/i.test(line)),
+  ];
   if (!season) return sections.map((section) => readSection(text, headings, section)).find(Boolean) || null;
 
   const isSeason = new RegExp(`^(?:season|series) ${season}\\b`, "i");
@@ -1463,10 +1469,10 @@ async function fetchWikipediaPlots(showName, seasons, { mediaType, movieYear } =
   for (const season of findMissing()) {
     const [, titles = []] = await askWikipedia({ action: "opensearch", limit: 6, search: `${wikiShortName(showName)} season ${season}` });
     const wanted = names.flatMap((name) => [`${plainName(name)} season ${season}`, `${plainName(name)} series ${season}`]);
-    const match = titles.find((title) => wanted.includes(plainName(title)));
-    if (match) {
-      const matched = await fetchWikipediaPages([match], (title) => isSeasonPage(title, season));
-      plots[seasons.indexOf(season)] = findPlotSection(matched.get(match));
+    const matches = titles.filter((title) => wanted.includes(plainName(title)));
+    if (matches.length) {
+      const found = await fetchWikipediaPages(matches, (title) => isSeasonPage(title, season));
+      plots[seasons.indexOf(season)] = [...found.values()].map((text) => findPlotSection(text)).find(Boolean) || null;
     }
     // One search is enough to tell that Wikipedia has no season pages.
     if (!plots.some(Boolean)) break;
@@ -1941,11 +1947,12 @@ async function refreshOldStory() {
   );
   // Story graphs from before these checks existed are due at once.
   const dueAt = (show) => checks[show]?.nextAt || 0;
-  const showName = waiting.find((show) => dueAt(show) <= Date.now());
-  if (!showName) return Math.min(...waiting.map(dueAt));
+  // The longest due first, so one that keeps failing does not hold up the others.
+  const showName = [...waiting].sort((a, b) => dueAt(a) - dueAt(b))[0];
+  if (!showName || dueAt(showName) > Date.now()) return showName ? dueAt(showName) : Infinity;
 
-  const version = storyVersions.get(showName);
-  const isCurrent = () => storyVersions.get(showName) === version;
+  const versions = new Map(waiting.map((show) => [show, storyVersions.get(show)]));
+  const isCurrent = (show = showName) => storyVersions.get(show) === versions.get(show);
   const tmdbSelection = sync.showTmdbIds?.[showName] || null;
   const saveCheck = (check) =>
     updatePerShow(STORY_CHECKS_KEY, (saved) => {
@@ -1960,13 +1967,16 @@ async function refreshOldStory() {
     const known = checks[showName];
     const latest = describeStorySources(sources);
     if (!latest.source) {
-      // The other titles would be refused too.
-      await updatePerShow(STORY_CHECKS_KEY, (saved) => {
-        const isDue = (show) => show === showName || (saved[show]?.nextAt || 0) < latest.nextAt;
-        waiting.filter(isDue).forEach((show) => {
-          saved[show] = { ...saved[show], nextAt: latest.nextAt };
+      await saveCheck({ nextAt: latest.nextAt + MINUTE_MS });
+      // Wikipedia would refuse the other titles too.
+      if (sources.isWikipediaDown) {
+        await updatePerShow(STORY_CHECKS_KEY, (saved) => {
+          const isDue = (show) => isCurrent(show) && (saved[show]?.nextAt || 0) < latest.nextAt;
+          waiting.filter(isDue).forEach((show) => {
+            saved[show] = { ...saved[show], nextAt: latest.nextAt };
+          });
         });
-      });
+      }
       return 0;
     }
     // Less than last time means a lookup failed, not that the story got shorter.
@@ -1979,9 +1989,14 @@ async function refreshOldStory() {
     }
     const failures = known?.failedSource === latest.source ? known.failures : 0;
     const { activeProtectedShows } = await chrome.storage.sync.get(["activeProtectedShows"]);
-    if (failures >= REFRESH_TRIES || activeProtectedShows?.[showName] === false) return 0;
+    if (activeProtectedShows?.[showName] === false) return 0;
+    if (failures >= REFRESH_TRIES) {
+      await saveCheck({ nextAt: latest.nextAt });
+      return 0;
+    }
     // Counted first, so one that is cut off halfway counts too. A finished one replaces the whole record.
     await saveCheck({ failedSource: latest.source, failures: failures + 1 });
+    if (!isCurrent()) return 0;
     const result = await handleShowAdded(showName, tmdbSelection, isCurrent, sources);
     if (result.incomplete && FREE_STORY_FAILURES.includes(result.issue)) await saveCheck({ failures });
     return 0;
