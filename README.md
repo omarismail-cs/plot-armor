@@ -36,7 +36,7 @@ Plot Armor builds a story graph for each title you shield, covering its characte
 - Local rules settle the obvious cases, such as casting news, box office talk or a named character's death, without an API call.
 - A twist from one title is not blurred under a shield for another title in the same franchise.
 - Each hidden post says which title it would spoil, and is shown on its own with a click.
-- Works on Reddit posts and comments, X timelines, YouTube videos and comments, Wikipedia and article-style pages.
+- Works on Reddit posts and comments, X timelines, YouTube videos and comments. Wikipedia and article-style pages are optional.
 - Report mistakes both ways: **Not a spoiler?** on posts you reveal, and **This was a spoiler** on posts that got through.
 
 ## Demo
@@ -100,10 +100,10 @@ Copy [`.env.example`](.env.example) to `.env` (gitignored) to supply the OpenAI 
 4. If it was hidden by mistake, click **Not a spoiler?** beside the post's own buttons.
 5. If a spoiler got through, point at the post and click its shield icon. Click again to undo.
 
-The settings page holds your keys, lists your reports and shows how many posts needed the AI.
+The settings page holds your keys, lets you choose which sites it works on, lists your reports and shows how many posts needed the AI.
 
 <div align="center">
-  <img src="./docs/settings.png" width="560" alt="Settings page with keys, reports and activity" />
+  <img src="./docs/settings.png" width="560" alt="Settings page with keys, site switches, reports and activity" />
   <br />
   <sub>The settings page (sample reports and numbers).</sub>
 </div>
@@ -130,7 +130,9 @@ The first runs the fixture suite against the detection engine, the second checks
 
 ## Privacy
 
-When local rules can't decide, a snippet of the page text is sent to OpenAI for classification. API keys are stored in your browser and sent only to the API they belong to. Reports are saved in your browser, and copied to a report server only if you configure one in `.env`. That copy leaves out the part of the page address that can hold private details. Websites cannot read your keys, reports or titles' story info from the extension.
+When local rules can't decide, a snippet of the page text is sent to OpenAI for classification. API keys are stored in your browser and sent only to the API they belong to. Reports are saved in your browser, and copied to a report server only if you configure one in `.env`. That copy leaves out the part of the page address that can hold private details. Websites cannot read your keys, reports or title list from the extension.
+
+Plot Armor works on Reddit, X and YouTube, and each has its own switch in settings. Other sites are off until you turn them on there and Chrome asks you to allow it. A site that is off is not read at all.
 
 <div align="center">
   <br />

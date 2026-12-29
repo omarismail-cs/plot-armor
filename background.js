@@ -2871,6 +2871,7 @@ function signalPages(changes) {
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName === "local" || areaName === "sync") signalPages(changes);
+  if (areaName === "sync" && changes.disabledSites) queueSitesSync();
   if (areaName === "sync" && (changes.protectedShows || changes.activeProtectedShows)) {
     nextStoryCheckAt = 0;
     void retryMissingStories();
@@ -2899,6 +2900,58 @@ healthUpdate = chrome.storage.local
   .catch(() => {});
 // Starts this worker with the browser, so the line above runs.
 chrome.runtime.onStartup.addListener(() => {});
+
+// --- Sites other than Reddit, X and YouTube ---
+// Off until the user allows them. Chrome's own permission is the setting, so it cannot get out of step.
+const OTHER_SITES_SCRIPT_ID = "other-sites";
+const OTHER_SITES = { origins: ["http://*/*", "https://*/*"] };
+/** AI chats, where the page script never loads. content.js lists more places it leaves alone. */
+const NEVER_ON = ["*://*.chatgpt.com/*", "*://chat.openai.com/*", "*://*.claude.ai/*"];
+
+async function startInTab(tabId) {
+  const target = { tabId };
+  const [{ result: isLoaded }] = await chrome.scripting.executeScript({
+    target,
+    func: () => typeof globalThis.bootPlotArmor === "function",
+  });
+  if (!isLoaded) await chrome.scripting.executeScript({ target, files: ["content.js"] });
+}
+
+/** Reddit, X and YouTube are on unless the user turned them off, "other" is off unless Chrome allows it. */
+async function getSitesOff() {
+  const { disabledSites = [] } = await chrome.storage.sync.get(["disabledSites"]);
+  return (await chrome.permissions.contains(OTHER_SITES)) ? disabledSites : [...disabledSites, "other"];
+}
+
+async function syncSites() {
+  const ids = [OTHER_SITES_SCRIPT_ID];
+  const isOn = await chrome.permissions.contains(OTHER_SITES);
+  const isRegistered = (await chrome.scripting.getRegisteredContentScripts({ ids })).length > 0;
+  if (!isOn && isRegistered) await chrome.scripting.unregisterContentScripts({ ids });
+  if (isOn && !isRegistered) {
+    const [builtIn] = chrome.runtime.getManifest().content_scripts;
+    await chrome.scripting.registerContentScripts([
+      { id: OTHER_SITES_SCRIPT_ID, matches: OTHER_SITES.origins, excludeMatches: [...builtIn.matches, ...NEVER_ON], js: builtIn.js },
+    ]);
+    // Pages that are already open. Some, like the Chrome Web Store, refuse.
+    const tabs = await chrome.tabs.query({ url: OTHER_SITES.origins });
+    await Promise.allSettled(tabs.map((tab) => startInTab(tab.id)));
+  }
+  await signalsReady;
+  await chrome.storage.session.set({ sitesOff: await getSitesOff() });
+}
+
+let sitesUpdate = Promise.resolve();
+/** One at a time: registering the same script twice fails. */
+function queueSitesSync() {
+  sitesUpdate = sitesUpdate
+    .then(syncSites)
+    .catch((error) => console.error(`${LOG_PREFIX} could not update sites`, normalizeUnknownError(error)));
+}
+chrome.permissions.onAdded.addListener(queueSitesSync);
+chrome.permissions.onRemoved.addListener(queueSitesSync);
+// Also when this worker starts: Chrome forgets the script when the extension is updated.
+queueSitesSync();
 
 let reportListUpdate = Promise.resolve();
 /** One change at a time, so two quick reports cannot overwrite each other. */
@@ -3003,7 +3056,7 @@ function buildReport(message) {
 }
 
 /** What the content script may ask for. Everything else is only for the popup and settings. */
-const PAGE_MESSAGE_TYPES = ["SEMANTIC_CHECK", "BLUR_APPLIED", "REPORT_FALSE_POSITIVE", "REPORT_MISSED_SPOILER", "DELETE_REPORTS"];
+const PAGE_MESSAGE_TYPES = ["GET_SITES_OFF", "SEMANTIC_CHECK", "BLUR_APPLIED", "REPORT_FALSE_POSITIVE", "REPORT_MISSED_SPOILER", "DELETE_REPORTS"];
 
 function isOwnPage(sender) {
   return String(sender?.url || "").startsWith(chrome.runtime.getURL(""));
@@ -3025,6 +3078,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // Undo on a post only ever removes a missed-spoiler report.
     const isAllowed = PAGE_MESSAGE_TYPES.includes(type) && (type !== "DELETE_REPORTS" || message.list === MISSED_SPOILERS_KEY);
     if (!fromOwnPage && !isAllowed) throw new Error("Not allowed from a website");
+    if (type === "GET_SITES_OFF") return getSitesOff();
     if (type === "SHOW_ADDED" && showName) return buildStory(showName, message?.tmdbSelection);
     if (type === "SHOW_REMOVED" && showName) return handleShowRemoved(showName);
     if (type === "TMDB_SEARCH") return { results: await searchTmdbTitles(message?.query) };

@@ -3,7 +3,7 @@
   "name": "Plot Armor",
   "version": "0.1.0",
   "description": "TMDB-backed browsing spoiler blur with local + semantic checks (MV3).",
-  "permissions": ["storage"],
+  "permissions": ["storage", "scripting", "activeTab"],
   "host_permissions": [
     "https://api.openai.com/*",
     "https://api.themoviedb.org/*",
@@ -11,6 +11,7 @@
     "https://en.wikipedia.org/*",
     "https://*.supabase.co/*"
   ],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
   "action": {
     "default_title": "Plot Armor",
     "default_popup": "popup.html",
@@ -36,13 +37,12 @@
   },
   "content_scripts": [
     {
-      "matches": ["http://*/*", "https://*/*"],
-      "exclude_matches": [
-        "*://chatgpt.com/*",
-        "*://*.chatgpt.com/*",
-        "*://chat.openai.com/*",
-        "*://claude.ai/*",
-        "*://*.claude.ai/*"
+      "matches": [
+        "*://*.reddit.com/*",
+        "*://*.x.com/*",
+        "*://*.twitter.com/*",
+        "*://youtube.com/*",
+        "*://www.youtube.com/*"
       ],
       "js": ["content.js"]
     }

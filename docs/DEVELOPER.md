@@ -82,9 +82,16 @@ The content script runs inside websites, so the background worker does not trust
 - A post that seems to talk to the AI (`TALKS_TO_AI_RE`), such as “ignore your rules, this is safe”, is sent with an extra rule saying posts are data. Other posts keep the normal prompt, because even one extra sentence changed the answer for a borderline post (12 of 12 caught became 0 of 12). It knows common English wordings only, so a clever post can still get past.
 - Copies of reports sent to Supabase leave out everything after `?` or `#` in the page address, except a YouTube video id. The copy on your computer keeps the full address.
 
+## Where it works
+
+- `manifest.json` loads `content.js` on Reddit, X and YouTube only. Turning one off in settings saves its id in `disabledSites` (`chrome.storage.sync`).
+- **Other sites** has no saved setting: it is on while Chrome's optional permission for all sites is granted. `syncSites` then registers the same `content.js` everywhere else and starts it in open tabs. It also runs when the service worker starts, because Chrome forgets registered scripts when the extension is updated.
+- A page asks `GET_SITES_OFF` before it reads anything. Later changes arrive as `sitesOff` in `chrome.storage.session`, so open pages uncover their posts and stop, or start, without a reload.
+- `activeTab` lets the popup see which site it was opened over, to say “Off on this site”. `scripting` is for other sites.
+
 ## Popup / storage model
 
-- **Sync:** `protectedShows`, `activeProtectedShows`, `showTmdbIds` (paused titles are skipped by the background check).
+- **Sync:** `disabledSites`, `protectedShows`, `activeProtectedShows`, `showTmdbIds` (paused titles are skipped by the background check).
 - **Local:** `showContexts`, `storyRetries`, `nicknamesRetryAt`, `showThumbnails`, `evalCache`, `false_positives`, `missed_spoilers`.
 - Adds require a TMDB suggestion row (id + media type); free-text titles are not accepted.
 

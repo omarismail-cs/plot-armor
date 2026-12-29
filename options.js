@@ -80,6 +80,47 @@ byId("clearBtn").addEventListener("click", async () => {
   }
 });
 
+// --- Where it works ---
+
+const siteSwitches = Object.fromEntries(["reddit", "x", "youtube"].map((id) => [id, byId(`site-${id}`)]));
+const otherSitesSwitch = byId("site-other");
+/** Chrome keeps this one: it is on when the user has allowed every site. */
+const OTHER_SITES = { origins: ["http://*/*", "https://*/*"] };
+
+async function showSites() {
+  const { disabledSites = [] } = await chrome.storage.sync.get(["disabledSites"]);
+  Object.entries(siteSwitches).forEach(([id, input]) => (input.checked = !disabledSites.includes(id)));
+  otherSitesSwitch.checked = await chrome.permissions.contains(OTHER_SITES);
+}
+
+async function changeSites(change) {
+  try {
+    await change();
+  } catch (error) {
+    console.error("Error changing sites:", error);
+    showStatus(byId("sitesStatus"), "Couldn't change that. Please try again.", true);
+  }
+  // Also when the user says no to Chrome.
+  await showSites();
+}
+
+Object.values(siteSwitches).forEach((input) => {
+  input.addEventListener("change", () => {
+    const disabledSites = Object.keys(siteSwitches).filter((id) => !siteSwitches[id].checked);
+    void changeSites(() => chrome.storage.sync.set({ disabledSites }));
+  });
+});
+otherSitesSwitch.addEventListener("change", () => {
+  const ask = otherSitesSwitch.checked ? "request" : "remove";
+  void changeSites(() => chrome.permissions[ask](OTHER_SITES));
+});
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === "sync" && changes.disabledSites) void showSites();
+});
+chrome.permissions.onAdded.addListener(showSites);
+chrome.permissions.onRemoved.addListener(showSites);
+
 // --- Reports ---
 
 function formatReportTime(iso) {
@@ -287,5 +328,6 @@ byId("resetMetricsBtn").addEventListener("click", async () => {
 
 renderReports();
 loadSavedKeys();
+void showSites();
 chrome.storage.local.get(REPORT_KEYS).then(setReports);
 loadMetrics();

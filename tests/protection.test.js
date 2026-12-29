@@ -29,7 +29,7 @@ function openAiReply(graph) {
 const EXTENSION_URL = "chrome-extension://plot-armor/";
 
 /** `openAi(body)` returns the response for each OpenAI call; `seasons` makes TMDB describe a TV show. */
-function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", reports, slowRead = {}, fullStorage = {}, nicknames = async () => ({}) }) {
+function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", reports, slowRead = {}, fullStorage = {}, nicknames = async () => ({}), otherSites = {} }) {
   for (const key of ["OPENAI_API_KEY", "TMDB_READ_ACCESS_TOKEN"]) if (!(key in local)) local[key] = "test";
   let writes = 0;
   let badge = "";
@@ -38,6 +38,9 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
   const session = {};
   const accessLevels = {};
   let sessionIsOpen = false;
+  /** `otherSites.allowed` is what the user told Chrome, `scripts` what is registered, `tabs` what is open. */
+  const { scripts = [], tabs = [], injected = [] } = otherSites;
+  let onPermissionsChanged = () => {};
   const area = (store, name) => ({
     setAccessLevel: async ({ accessLevel }) => {
       if (name === "session") await wait(5);
@@ -93,7 +96,28 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
     chrome: {
       action: { setBadgeText: ({ text }) => (badge = text), setBadgeBackgroundColor() {} },
       storage: { local: area(local, "local"), sync: area(sync, "sync"), session: area(session, "session"), onChanged: { addListener: (fn) => (onStorageChanged = fn) } },
-      runtime: { onMessage: { addListener: (fn) => (onMessage = fn) }, onStartup: { addListener() {} }, getURL: (file) => EXTENSION_URL + file, getPlatformInfo: async () => ({}) },
+      permissions: {
+        contains: async () => Boolean(otherSites.allowed),
+        onAdded: { addListener: (fn) => (onPermissionsChanged = fn) },
+        onRemoved: { addListener() {} },
+      },
+      scripting: {
+        getRegisteredContentScripts: async () => [...scripts],
+        registerContentScripts: async (added) => {
+          await wait(5);
+          if (scripts.length) throw new Error("Duplicate script ID");
+          scripts.push(...added);
+        },
+        unregisterContentScripts: async () => void scripts.splice(0),
+        executeScript: async ({ target, files }) => {
+          const tab = tabs.find(({ id }) => id === target.tabId);
+          if (tab.refuses) throw new Error("Cannot access this page");
+          if (files) injected.push(tab.id);
+          return [{ result: Boolean(tab.isLoaded) }];
+        },
+      },
+      tabs: { query: async () => tabs },
+      runtime: { getManifest: () => JSON.parse(readSource("manifest.json")), onMessage: { addListener: (fn) => (onMessage = fn) }, onStartup: { addListener() {} }, getURL: (file) => EXTENSION_URL + file, getPlatformInfo: async () => ({}) },
     },
   };
   vm.createContext(sandbox);
@@ -107,6 +131,10 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
     badge: () => badge,
     session,
     accessLevels,
+    changePermission: (allowed) => {
+      otherSites.allowed = allowed;
+      onPermissionsChanged();
+    },
     /** From one of the extension's own pages, unless `url` says it comes from a website. */
     sendMessage: (message, url = `${EXTENSION_URL}popup.html`) =>
       new Promise((resolve) => assert.equal(onMessage(message, { url }, resolve), true, "keeps the reply channel open")),
@@ -1206,12 +1234,13 @@ class FakeObserver {
 }
 
 /** A page with `count` visible posts. Checks stay unanswered until `answerAll` is called. */
-function loadPage(count, host = "news.example") {
+function loadPage(count, host = "news.example", sitesOff = []) {
   const posts = Array.from({ length: count }, () => new FakeElement());
   const waiting = [];
   const longWaits = [];
   let checks = 0;
-  let onStorageChanged = null;
+  const onStorageChanged = [];
+  const windowEvents = {};
   const sandbox = {
     console: quietConsole,
     Element: FakeElement,
@@ -1227,7 +1256,7 @@ function loadPage(count, host = "news.example") {
     clearTimeout,
     URL,
     location: { hostname: host, pathname: "/", href: `https://${host}/` },
-    window: { innerHeight: 800 },
+    window: { innerHeight: 800, addEventListener: (type, listener) => (windowEvents[type] = listener) },
     history: {},
     document: {
       body: null,
@@ -1240,16 +1269,19 @@ function loadPage(count, host = "news.example") {
     },
     chrome: {
       runtime: {
-        sendMessage: () => {
+        sendMessage: async ({ type }) => {
+          if (type === "GET_SITES_OFF") return { ok: true, data: sitesOff };
           checks += 1;
           return new Promise((resolve) => waiting.push(resolve));
         },
       },
-      storage: { onChanged: { addListener: (listener) => (onStorageChanged = listener) } },
+      storage: {
+        onChanged: { addListener: (listener) => onStorageChanged.push(listener) },
+      },
     },
   };
   vm.createContext(sandbox);
-  vm.runInContext(`${readSource("content.js")};globalThis.api = { enqueueEvaluation, visibleContainers, revealContainer, wasPlotArmorUserRevealed, isXHost, isYouTubeHost };`, sandbox);
+  vm.runInContext(`${readSource("content.js")};globalThis.api = { enqueueEvaluation, visibleContainers, revealContainer, wasPlotArmorUserRevealed, isXHost, isYouTubeHost, isOff: () => observersStopped };`, sandbox);
   posts.forEach((post) => {
     post.setAttribute("data-plot-armor-visible", "1");
     sandbox.api.visibleContainers.add(post);
@@ -1258,8 +1290,13 @@ function loadPage(count, host = "news.example") {
   return {
     ...sandbox.api,
     posts,
-    changeStorage: (key, areaName, change = {}) => onStorageChanged({ [key]: change }, areaName),
+    changeStorage: (key, areaName, change = {}) => onStorageChanged.forEach((listener) => listener({ [key]: change }, areaName)),
     checkCount: () => checks,
+    comeBack: async (nowOff) => {
+      sitesOff = nowOff;
+      windowEvents.pageshow({ persisted: true });
+      await wait(10);
+    },
     longWaits,
     answerAll: async (answer = { ok: true, data: { isSpoiler: false } }) => {
       for (let quiet = 0; quiet < 3; ) {
@@ -1294,6 +1331,7 @@ test("posts waiting in the queue are still checked after the list changes", asyn
 
 test("a check already running when the list changes is run again", async () => {
   const page = loadPage(1);
+  await wait(10);
   page.changeStorage("shieldsChangedSignal", "session");
   await page.answerAll();
   assert.equal(page.checkCount(), 2);
@@ -1338,6 +1376,7 @@ test("a post OpenAI refuses is not sent again and again", async () => {
 
 test("clearing the key during a check sends the post again", async () => {
   const page = loadPage(1);
+  await wait(10);
   page.changeStorage("keyChangedSignal", "session");
   await page.answerOnce({ ok: true, data: { isSpoiler: false, checkFailed: true, issue: "bad-key" } });
   await wait(400);
@@ -1356,6 +1395,7 @@ test("a rejected key is not retried until something changes", async () => {
 
 test("a check running when the key changes is sent again, and its old failure is ignored", async () => {
   const page = loadPage(1);
+  await wait(10);
   page.changeStorage("keyChangedSignal", "session");
   await wait(400);
   assert.equal(page.checkCount(), 2);
@@ -1442,7 +1482,7 @@ test("saved keys are closed to websites, which only hear that something changed"
   bg.changeLocal({ protectionIssue: { oldValue: "bad-key" } });
   bg.changeLocal({ showContexts: { newValue: { Show: { event_facts: ["a secret plot point"] } } } });
   await wait(20);
-  assert.deepEqual(Object.keys(bg.session).sort(), ["issueClearedSignal", "keyChangedSignal", "shieldsChangedSignal"]);
+  assert.deepEqual(Object.keys(bg.session).sort(), ["issueClearedSignal", "keyChangedSignal", "shieldsChangedSignal", "sitesOff"]);
   const afterStory = bg.session.shieldsChangedSignal;
   bg.changeSync({ activeProtectedShows: { newValue: { Secretshow: false } } });
   await wait(20);
@@ -1466,7 +1506,7 @@ test("a new warning, or metrics being saved, does not signal open pages", async 
   bg.changeLocal({ protectionIssue: { newValue: "bad-key" } });
   bg.changeLocal({ pa_metrics: { newValue: {} } });
   await wait(20);
-  assert.deepEqual(bg.session, {});
+  assert.deepEqual([...Object.keys(bg.session)], ["sitesOff"]);
 });
 
 test("a website cannot change titles, read numbers or delete the other list of reports", async () => {
@@ -1567,4 +1607,71 @@ test("a sent report leaves out the private parts of the page address", async () 
   await wait(50);
   assert.deepEqual(sent, ["https://news.example/story", "https://www.youtube.com/watch?v=abc123", "https://notyoutube.com/watch", "", "", ""]);
   assert.match(bg.local.false_positives[0].url, /token=abc/, "the copy on this computer keeps the full address");
+});
+
+// --- Choosing where it works ---
+
+test("other sites get the page script only while the user allows them", async () => {
+  const otherSites = { scripts: [], injected: [], tabs: [{ id: 1 }, { id: 2, isLoaded: true }, { id: 3, refuses: true }, { id: 4 }] };
+  const bg = loadBackground({ openAi: async () => serverError, otherSites });
+  await wait(20);
+  assert.equal(otherSites.scripts.length, 0, "off until allowed");
+  assert.deepEqual([...bg.session.sitesOff], ["other"]);
+
+  bg.changePermission(true);
+  bg.changePermission(true);
+  await wait(40);
+  assert.equal(otherSites.scripts.length, 1, "registered once, however often Chrome reports it");
+  assert.deepEqual([...otherSites.injected], [1, 4], "open pages start too, one that refuses does not stop the rest");
+  assert.deepEqual([...bg.session.sitesOff], []);
+  const { excludeMatches, js } = otherSites.scripts[0];
+  assert.deepEqual([...js], ["content.js"]);
+  for (const pattern of ["*://*.reddit.com/*", "*://*.x.com/*", "*://www.youtube.com/*", "*://*.claude.ai/*"])
+    assert.ok(excludeMatches.includes(pattern), `${pattern} is left to its own switch`);
+
+  bg.changePermission(false);
+  await wait(20);
+  assert.equal(otherSites.scripts.length, 0);
+  assert.deepEqual([...bg.session.sitesOff], ["other"]);
+
+  bg.sync.disabledSites = ["x"];
+  bg.changeSync({ disabledSites: { newValue: ["x"] } });
+  await wait(20);
+  assert.deepEqual([...bg.session.sitesOff], ["x", "other"], "open pages hear about the main sites the same way");
+  assert.deepEqual([...(await bg.sendMessage({ type: "GET_SITES_OFF" }, WEBSITE)).data], ["x", "other"], "new pages ask");
+});
+
+test("the page script for other sites is put back after an update of the extension", async () => {
+  const otherSites = { allowed: true, scripts: [] };
+  loadBackground({ openAi: async () => serverError, otherSites });
+  await wait(20);
+  assert.equal(otherSites.scripts.length, 1);
+});
+
+test("a site that is off is not read, and its switch works on open pages", async () => {
+  for (const [host, siteId] of [["www.reddit.com", "reddit"], ["x.com", "x"], ["www.youtube.com", "youtube"], ["news.example", "other"]]) {
+    const others = ["reddit", "x", "youtube", "other"].filter((id) => id !== siteId);
+    const off = loadPage(0, host, [siteId]);
+    const on = loadPage(0, host, others);
+    await wait(10);
+    assert.equal(off.isOff(), true, `${host} is off`);
+    assert.equal(on.isOff(), false, `${host} ignores the other switches`);
+
+    on.changeStorage("sitesOff", "session", { newValue: [siteId] });
+    off.changeStorage("sitesOff", "session", { newValue: others });
+    assert.equal(on.isOff(), true);
+    assert.equal(off.isOff(), false);
+    await off.comeBack([siteId]);
+    assert.equal(off.isOff(), true, "a page restored with the Back button asks again");
+  }
+});
+
+test("turning a site off drops waiting posts and ignores answers that come late", async () => {
+  const page = loadPage(8, "x.com");
+  await wait(10);
+  assert.equal(page.checkCount(), 5);
+  page.changeStorage("sitesOff", "session", { newValue: ["x"] });
+  await page.answerAll({ ok: true, data: { isSpoiler: true } });
+  assert.equal(page.checkCount(), 5, "the three waiting posts are never sent");
+  assert.equal(page.posts.some(isChecked), false);
 });

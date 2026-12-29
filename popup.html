@@ -237,6 +237,23 @@
         margin: 0 0 6px;
       }
 
+      .site-note {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin: 0 16px 12px;
+        font-size: 13px;
+        color: var(--muted-foreground);
+      }
+
+      .site-note:not([hidden]) ~ .scroll-area {
+        max-height: 350px;
+      }
+
+      .protection-warning:not([hidden]) ~ .site-note:not([hidden]) ~ .scroll-area {
+        max-height: 286px;
+      }
+
       .text-btn {
         padding: 2px 0;
         font-size: 13px;
@@ -576,6 +593,11 @@
       <p id="protectionWarningText"></p>
       <button type="button" id="warningSettingsBtn" class="text-btn">Open settings</button>
     </section>
+
+    <p id="siteNote" class="site-note" hidden>
+      <span>Off on this site</span>
+      <button type="button" id="siteNoteBtn" class="text-btn"></button>
+    </p>
 
     <div id="listHead" class="list-head" hidden>
       <span id="metricsText"></span>
