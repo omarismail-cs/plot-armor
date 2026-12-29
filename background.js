@@ -14,14 +14,17 @@ const SPOILER_CONFIDENCE_THRESHOLD = 0.58;
 const MIN_CONFIDENCE_FLOOR = 0.4;
 const DETECTOR_VERSION = "v15.18";
 
-// --- False-positive feedback → Supabase ingest (URL + secret from gitignored .env only) ---
+// --- Reports from the buttons on posts ---
+// Always saved here first. Copies go to Supabase when .env has its address, and wait here while it is down.
 const FALSE_POSITIVE_INGEST_URL_KEY = "FALSE_POSITIVE_INGEST_URL";
 const FALSE_POSITIVE_INGEST_SECRET_KEY = "FALSE_POSITIVE_INGEST_KEY";
-
-// Keep local copies for the options-page list AND post to Supabase ingest when .env is configured.
-const KEEP_LOCAL_FALSE_POSITIVE_COPIES = true;
-
 const FALSE_POSITIVES_KEY = "false_positives";
+const MISSED_SPOILERS_KEY = "missed_spoilers";
+const MAX_SAVED_REPORTS = 100;
+const REPORT_RETRY_AT_KEY = "report_retry_at";
+const REPORT_RETRY_DELAY_MS = 60 * 60 * 1000;
+/** Supabase cannot take a report back, so one that can be undone waits this long. */
+const MISSED_REPORT_HOLD_MS = 10 * 60 * 1000;
 const METRICS_KEY = "pa_metrics";
 const METRICS_ENABLED = true;
 const METRICS_FLUSH_EVERY = 100;
@@ -32,7 +35,6 @@ const EVAL_CACHE_FLUSH_MS = 2500;
 const EVAL_CACHE_MAX_ENTRIES = 2000;
 const EVAL_CACHE_TRIM_TO = 1500;
 
-let cachedIngestConfig = null;
 let lastSemanticJudgeError = "";
 let healthUpdate = Promise.resolve();
 /** Goes up whenever the OpenAI key changes. */
@@ -868,54 +870,6 @@ function reportJudgeHealth(error = null, version = keyVersion) {
     })
     .catch((updateError) => console.warn(`${LOG_PREFIX} could not store AI status`, updateError));
   return healthUpdate;
-}
-
-async function loadFalsePositiveIngestConfig() {
-  if (cachedIngestConfig) return cachedIngestConfig;
-  const env = await loadEnvFileMap();
-  cachedIngestConfig = {
-    url: String(env[FALSE_POSITIVE_INGEST_URL_KEY] || "").trim(),
-    key: String(env[FALSE_POSITIVE_INGEST_SECRET_KEY] || "").trim(),
-  };
-  return cachedIngestConfig;
-}
-
-async function ingestFalsePositiveReport(report) {
-  const { url, key: ingestKey } = await loadFalsePositiveIngestConfig();
-  if (!url) return false;
-
-  const headers = { "Content-Type": "application/json" };
-  if (ingestKey) {
-    headers["x-plot-armor-ingest-key"] = ingestKey;
-  }
-
-  let extensionVersion = "";
-  try {
-    extensionVersion = chrome.runtime.getManifest()?.version || "";
-  } catch (_) {
-    /* keep empty version */
-  }
-
-  try {
-    const response = await fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        report: {
-          ...report,
-          extensionVersion,
-        },
-      }),
-    });
-    if (!response.ok) {
-      console.warn(`${LOG_PREFIX} false positive ingest HTTP ${response.status}`);
-      return false;
-    }
-    return true;
-  } catch (error) {
-    console.warn(`${LOG_PREFIX} false positive ingest failed`, normalizeUnknownError(error));
-    return false;
-  }
 }
 
 function hashText(inputText) {
@@ -1945,13 +1899,13 @@ function makeDeterministicHardBlock(reason, riskScore, floor = 0.75) {
   };
 }
 
-/** Same tweet text should share evalCache on X whether the URL is /home, /status/…, or /search. */
+/** The same post or video should share evalCache wherever it shows up on X or YouTube. */
 function evalCachePageBucket(pageUrl) {
   const raw = String(pageUrl || "").trim();
   try {
     const u = new URL(raw);
     const host = u.hostname.replace(/^www\./i, "").toLowerCase();
-    if (host === "x.com" || host === "twitter.com") return `${host}/*`;
+    if (["x.com", "twitter.com", "youtube.com"].includes(host)) return `${host}/*`;
   } catch (_) {
     /* ignore */
   }
@@ -2526,6 +2480,87 @@ healthUpdate = chrome.storage.local
 // Starts this worker with the browser, so the line above runs.
 chrome.runtime.onStartup.addListener(() => {});
 
+let reportListUpdate = Promise.resolve();
+/** One change at a time, so two quick reports cannot overwrite each other. */
+function updateReportList(key, change) {
+  const update = reportListUpdate.then(async () => {
+    const local = await chrome.storage.local.get([key]);
+    const list = Array.isArray(local[key]) ? local[key] : [];
+    await chrome.storage.local.set({ [key]: change(list).slice(-MAX_SAVED_REPORTS) });
+  });
+  reportListUpdate = update.catch(() => {});
+  return update;
+}
+
+/** Returns false when it should be tried again later. */
+async function sendReport(report, { url, key }) {
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(key && { "x-plot-armor-ingest-key": key }) },
+      body: JSON.stringify({ report: { ...report, extensionVersion: chrome.runtime.getManifest?.()?.version || "" } }),
+    });
+    // 400 and 413 mean this report itself is refused, so sending it again is pointless.
+    if (response.ok || response.status === 400 || response.status === 413) return true;
+    console.warn(`${LOG_PREFIX} report not accepted: HTTP ${response.status}`);
+  } catch (error) {
+    console.warn(`${LOG_PREFIX} report not sent`, normalizeUnknownError(error));
+  }
+  return false;
+}
+
+async function sendWaitingReports() {
+  const env = await loadEnvFileMap();
+  const target = {
+    url: String(env[FALSE_POSITIVE_INGEST_URL_KEY] || "").trim(),
+    key: String(env[FALSE_POSITIVE_INGEST_SECRET_KEY] || "").trim(),
+  };
+  if (!target.url) return;
+
+  const local = await chrome.storage.local.get([FALSE_POSITIVES_KEY, MISSED_SPOILERS_KEY, REPORT_RETRY_AT_KEY]);
+  if (local[REPORT_RETRY_AT_KEY] > Date.now()) return;
+
+  for (const [listKey, kind, holdMs] of [
+    [FALSE_POSITIVES_KEY, "not-a-spoiler", 0],
+    [MISSED_SPOILERS_KEY, "missed-spoiler", MISSED_REPORT_HOLD_MS],
+  ]) {
+    for (const report of local[listKey] || []) {
+      if (report.sent || Date.now() - Date.parse(report.timestamp) < holdMs) continue;
+      if (!(await sendReport({ ...report, kind }, target))) {
+        await chrome.storage.local.set({ [REPORT_RETRY_AT_KEY]: Date.now() + REPORT_RETRY_DELAY_MS });
+        return;
+      }
+      await updateReportList(listKey, (list) =>
+        list.map((saved) => (saved.id === report.id ? { ...saved, sent: true } : saved))
+      );
+    }
+  }
+}
+
+let reportSending = Promise.resolve();
+/** One run at a time, so no report is sent twice. */
+function queueReportSending() {
+  reportSending = reportSending
+    .then(sendWaitingReports)
+    .catch((error) => console.warn(`${LOG_PREFIX} could not send reports`, normalizeUnknownError(error)));
+}
+// Also when this worker starts, to catch up on reports that were waiting.
+queueReportSending();
+
+function buildReport(message) {
+  return {
+    id: crypto.randomUUID?.() || `report-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+    timestamp: new Date().toISOString(),
+    url: message?.url || "",
+    show: message?.show || "",
+    text: message?.text || "",
+    reason: message?.reason || "",
+    confidence: message?.confidence ?? null,
+    source: message?.source || "",
+    detectorVersion: DETECTOR_VERSION,
+  };
+}
+
 // Replies through sendResponse: only recent Chrome versions accept a returned promise.
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const { type, showName, textToAnalyze, sectionHint, containerTag, precedingContext } = message || {};
@@ -2566,36 +2601,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return { ok: true };
     }
     if (type === "REPORT_FALSE_POSITIVE") {
+      const report = buildReport(message);
+      await updateReportList(FALSE_POSITIVES_KEY, (list) => [...list, report]);
+      queueReportSending();
+      return { id: report.id };
+    }
+    if (type === "REPORT_MISSED_SPOILER") {
+      const sync = await chrome.storage.sync.get(["protectedShows", "activeProtectedShows"]);
       const report = {
-        id: crypto.randomUUID?.() || `fp-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-        timestamp: new Date().toISOString(),
-        url: message?.url || "",
-        show: message?.show || "",
-        text: message?.text || "",
-        reason: message?.reason || "",
-        confidence: message?.confidence ?? null,
-        source: message?.source || "",
-        detectorVersion: DETECTOR_VERSION,
+        ...buildReport(message),
+        context: message?.context || "",
+        activeShows: (sync.protectedShows || []).filter((show) => sync.activeProtectedShows?.[show] !== false),
       };
-
-      const ingested = await ingestFalsePositiveReport(report);
-      let savedLocal = false;
-
-      if (KEEP_LOCAL_FALSE_POSITIVE_COPIES) {
-        const local = await chrome.storage.local.get([FALSE_POSITIVES_KEY]);
-        const list = Array.isArray(local[FALSE_POSITIVES_KEY]) ? local[FALSE_POSITIVES_KEY] : [];
-        list.push(report);
-        await chrome.storage.local.set({ [FALSE_POSITIVES_KEY]: list.slice(-100) });
-        savedLocal = true;
-      }
-
-      debugLog(`${LOG_PREFIX} REPORT_FALSE_POSITIVE`, {
-        show: report.show,
-        reason: report.reason,
-        ingested,
-        savedLocal,
-      });
-      return { ingested, savedLocal };
+      await updateReportList(MISSED_SPOILERS_KEY, (list) => [...list, report]);
+      queueReportSending();
+      return { id: report.id };
+    }
+    if (type === "UNDO_MISSED_SPOILER") {
+      await updateReportList(MISSED_SPOILERS_KEY, (list) => list.filter((report) => report.id !== message?.id));
+      return {};
     }
     throw new Error("Unsupported message type");
   })()
