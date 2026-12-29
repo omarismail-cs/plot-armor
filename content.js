@@ -868,8 +868,8 @@ function placeInRedditCommentRow(row, reportBtn) {
   row.appendChild(reportBtn);
   const rowRect = row.getBoundingClientRect();
   const rect = reportBtn.getBoundingClientRect();
-  // The smaller side is the free one, whichever way the page reads.
-  const room = Math.min(rowRect.right - rect.left, rect.right - rowRect.left);
+  const isRightToLeft = getComputedStyle(row).direction === "rtl";
+  const room = isRightToLeft ? rect.right - rowRect.left : rowRect.right - rect.left;
   if (room < REDDIT_COMMENT_LABEL_WIDTH) {
     reportBtn.classList.remove("plot-armor-report-btn--icon");
     reportBtn.classList.add("plot-armor-report-btn--tip");
