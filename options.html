@@ -43,7 +43,7 @@
         font: 500 15px/1.5 var(--font-sans);
       }
 
-      /* Old-screen look: a warm glow with scanlines over everything. */
+      /* Old-screen look: a warm glow with scanlines, behind the text so it stays sharp. */
       .crt {
         position: fixed;
         inset: 0;
@@ -58,7 +58,7 @@
       }
 
       .crt-lines {
-        z-index: 50;
+        z-index: -1;
         background: repeating-linear-gradient(rgba(0, 0, 0, 0.09) 0 1px, transparent 1px 3px);
       }
 
@@ -285,7 +285,7 @@
 
       .report-details {
         margin-top: 6px;
-        font: 400 12px/1.5 var(--font-mono);
+        font: 500 13px/1.4 var(--font-sans);
         color: var(--muted-foreground);
       }
 

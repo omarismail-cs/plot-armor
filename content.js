@@ -539,9 +539,12 @@ function injectStyles() {
     .${OVERLAY_CLASS} {
       all: initial;
       position: absolute;
-      top: min(50%, 180px);
-      left: 50%;
-      transform: translate(-50%, -50%);
+      /* Centred without a transform: that can land on half a pixel, which blurs the words. */
+      top: calc(min(50%, 180px) - 16px);
+      left: 0;
+      right: 0;
+      width: fit-content;
+      margin: 0 auto;
       z-index: 2147483647;
       box-sizing: border-box;
       display: inline-flex;

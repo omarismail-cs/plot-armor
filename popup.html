@@ -63,7 +63,7 @@
         outline-offset: 1px;
       }
 
-      /* Old-screen look: a warm glow with scanlines over everything. */
+      /* Old-screen look: a warm glow with scanlines, behind the text so it stays sharp. */
       .crt {
         position: fixed;
         inset: 0;
@@ -78,7 +78,7 @@
       }
 
       .crt-lines {
-        z-index: 50;
+        z-index: -1;
         background: repeating-linear-gradient(rgba(0, 0, 0, 0.09) 0 1px, transparent 1px 3px);
       }
 
@@ -222,7 +222,7 @@
 
       .status {
         color: var(--muted-foreground);
-        font: 400 11px/1.5 var(--font-mono);
+        font: 500 12px/1.4 var(--font-sans);
       }
 
       .protection-warning {
