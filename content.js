@@ -447,6 +447,14 @@ const REPORT_BUTTON_CSS = `
     pointer-events: none;
     transition: opacity 0.18s ease, transform var(--pa-open);
   }
+  .plot-armor-report-btn--tip-right .plot-armor-report-btn-text {
+    right: auto;
+    left: 0;
+  }
+  .plot-armor-report-btn--tip-below .plot-armor-report-btn-text {
+    top: calc(100% + 5px);
+    bottom: auto;
+  }
   .plot-armor-report-btn--tip:not(:hover, .is-pointed, :focus-visible, .reporting, .reported) .plot-armor-report-btn-text {
     opacity: 0;
     transform: translateY(4px);
@@ -492,6 +500,8 @@ function injectStyles() {
   style.textContent = `
     .${BLUR_CLASS} {
       position: relative !important;
+      /* Keeps the label below the page's own sticky bars. */
+      isolation: isolate;
       min-height: 2em;
       pointer-events: none;
     }
@@ -1014,6 +1024,78 @@ function floatReportButton(anchor, button) {
   anchor.appendChild(button);
 }
 
+const REPORT_ICON_SIZE = 24;
+/** The bubble with the words, and the gap to its icon. */
+const REPORT_BUBBLE_HEIGHT = 34;
+
+/** YouTube tiles have no button row, so the icon goes to the first of these spots that covers nothing. */
+function placeYouTubeTileButton(container, button) {
+  button.classList.remove("plot-armor-report-btn--icon");
+  button.classList.add("plot-armor-report-btn--tip");
+
+  const box = container.getBoundingClientRect();
+  const visibleRects = (selector) =>
+    Array.from(container.querySelectorAll(selector), (el) => el.getBoundingClientRect()).filter((r) => r.width && r.height);
+  // The frames count too: a picture that is still loading has no size.
+  const picture = visibleRects("img, ytd-thumbnail, yt-thumbnail-view-model").sort((a, b) => b.width * b.height - a.width * a.height)[0];
+  const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  // The three dots. Their names depend on the language and on the kind of tile. The player's buttons lie on the picture.
+  const menu = visibleRects("button")
+    .filter((r) => r.width === r.height && r.width <= 48 && !(picture && overlaps(r, picture)))
+    .pop();
+
+  const spotAt = (left, top) => ({ left, top, right: left + REPORT_ICON_SIZE, bottom: top + REPORT_ICON_SIZE });
+  const spots = [];
+  const taken = [];
+  const isUnderPicture = !picture || !menu || menu.top >= picture.bottom - 8;
+  if (menu) {
+    const middle = (menu.left + menu.right - REPORT_ICON_SIZE) / 2;
+    const center = (menu.top + menu.bottom) / 2;
+    taken.push({ left: middle + 6, right: middle + REPORT_ICON_SIZE - 6, top: center - 12, bottom: center + 12 });
+    // The dots are much smaller than their button, so its empty edge can be shared.
+    const edge = (menu.height - REPORT_ICON_SIZE) / 2;
+    const top = Math.max(menu.bottom - edge, Math.min(menu.bottom, box.bottom - REPORT_ICON_SIZE));
+    // With a one-line title it sticks out a little, into the gap below the tile. Lists have no such gap.
+    const spare = picture && isUnderPicture ? 8 : 0;
+    if (top + REPORT_ICON_SIZE <= box.bottom + spare) spots.push(spotAt(middle, top));
+    const isMenuOnRight = middle > box.left + box.width / 2;
+    spots.push(spotAt(isMenuOnRight ? menu.left + edge - REPORT_ICON_SIZE : menu.right - edge, menu.top + edge));
+  }
+  const corners = [box.right - REPORT_ICON_SIZE, box.left].map((left) => spotAt(left, box.bottom - REPORT_ICON_SIZE));
+  if (getComputedStyle(container).direction === "rtl") corners.reverse();
+  spots.push(...corners);
+
+  const texts = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  while (texts.nextNode()) {
+    if (!texts.currentNode.data.trim()) continue;
+    range.selectNodeContents(texts.currentNode);
+    // The lines a long title is cut off at still have a place, below its element.
+    const shown = texts.currentNode.parentElement.getBoundingClientRect();
+    taken.push(...Array.from(range.getClientRects()).filter((rect) => overlaps(rect, shown)));
+  }
+  // Never on the picture: YouTube plays its preview over it, which would hide the button from the pointer.
+  const offPicture = spots.filter((candidate) => !picture || !overlaps(candidate, picture));
+  const spot = offPicture.find((candidate) => !taken.some((rect) => overlaps(candidate, rect))) || offPicture[0] || spots[0];
+
+  // Held at the nearest edges, so it stays put when the tile changes size.
+  const isOnLeft = spot.left < box.left + box.width / 2;
+  const top = spot.top - box.top - container.clientTop;
+  const left = spot.left - box.left - container.clientLeft;
+  const right = container.clientWidth - left - REPORT_ICON_SIZE;
+  const bottom = container.clientHeight - top - REPORT_ICON_SIZE;
+  Object.assign(button.style, {
+    left: isOnLeft ? `${Math.round(left)}px` : "auto",
+    right: isOnLeft ? "auto" : `${Math.round(right)}px`,
+    top: isUnderPicture ? "auto" : `${Math.round(top)}px`,
+    bottom: isUnderPicture ? `${Math.round(bottom)}px` : "auto",
+  });
+  // The words open towards the middle, so they stay on the tile.
+  button.classList.toggle("plot-armor-report-btn--tip-right", isOnLeft);
+  button.classList.toggle("plot-armor-report-btn--tip-below", top < REPORT_BUBBLE_HEIGHT && top < bottom);
+  floatReportButton(container, button);
+}
+
 /**
  * Puts a report button where the site keeps its own post buttons.
  * `isQuiet` marks the one shown while pointing at a post, which must not move the page around.
@@ -1053,8 +1135,7 @@ function placeReportButton(container, button, { isQuiet = false } = {}) {
         return;
       }
     }
-    floatReportButton(container, button);
-    button.style.bottom = "0";
+    placeYouTubeTileButton(container, button);
     return;
   }
 
