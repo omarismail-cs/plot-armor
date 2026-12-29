@@ -2,23 +2,24 @@ const STORAGE_KEY = "protectedShows";
 const ACTIVE_SHOWS_KEY = "activeProtectedShows";
 const SHOW_THUMBNAILS_KEY = "showThumbnails";
 const TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w92";
+/** Chrome outlines an image that has no picture, so titles without a poster get a clear one. */
+const NO_POSTER = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
 const DEBUG = false;
 
 const inputEl = document.getElementById("showInput");
-const addBtn = document.getElementById("addBtn");
 const listEl = document.getElementById("showList");
 const emptyEl = document.getElementById("emptyState");
 const metricsTextEl = document.getElementById("metricsText");
 const suggestionsEl = document.getElementById("suggestions");
-const pauseAllBtn = document.getElementById("pauseAllBtn");
-const enableAllBtn = document.getElementById("enableAllBtn");
+const listHeadEl = document.getElementById("listHead");
+const toggleAllBtn = document.getElementById("toggleAllBtn");
 const warningEl = document.getElementById("protectionWarning");
 const warningTextEl = document.getElementById("protectionWarningText");
-const openSettingsBtn = document.getElementById("openSettingsBtn");
 
 let searchDebounce = null;
 let latestSearchToken = 0;
-let selectedSuggestion = null;
+let suggestions = [];
+let highlightedIndex = -1;
 let showThumbnails = {};
 let activeShowMap = {};
 /** Shows currently waiting on background keyword / graph sync */
@@ -48,38 +49,17 @@ function posterUrlFromPath(path) {
   return `${TMDB_IMAGE_BASE}${normalized.startsWith("/") ? normalized : `/${normalized}`}`;
 }
 
-function hasValidTmdbSelection(sel) {
-  return Boolean(
-    sel &&
-      sel.id != null &&
-      sel.mediaType &&
-      typeof sel.title === "string" &&
-      sel.title.trim().length > 0
-  );
-}
-
-function syncAddButtonState() {
-  const canAdd = hasValidTmdbSelection(selectedSuggestion);
-  addBtn.disabled = !canAdd;
-  addBtn.setAttribute("aria-disabled", canAdd ? "false" : "true");
-}
-
 function fillPosterImg(img, url, showName = "") {
-  img.alt = showName ? `${showName} poster` : "";
-  const showEmpty = () => {
-    img.removeAttribute("src");
-    img.classList.add("poster--empty");
-  };
-  img.classList.remove("poster--empty");
-  if (!url) {
-    showEmpty();
-    return;
-  }
-  img.src = url;
+  img.alt = url && showName ? `${showName} poster` : "";
+  img.src = url || NO_POSTER;
   img.loading = "lazy";
   img.decoding = "async";
   img.referrerPolicy = "no-referrer";
-  img.onerror = showEmpty;
+  img.onerror = () => {
+    img.onerror = null;
+    img.src = NO_POSTER;
+    img.alt = "";
+  };
 }
 
 function saveThumbnails() {
@@ -180,15 +160,20 @@ function clapperboardToggleUi() {
 }
 
 function shieldToggleLabel(show, active) {
-  return active
-    ? `Shield active for ${show} — click to pause`
-    : `Shield paused for ${show} — click to enable`;
+  return active ? `Hiding ${show} spoilers. Click to pause` : `${show} is paused. Click to turn on`;
 }
 
-function updateShieldCount(shows) {
-  if (!metricsTextEl) return;
+function statusText(show) {
+  if (pendingKeywordSync.has(show)) return "reading the script…";
+  if (failedKeywordSync.has(show)) return "couldn't read the script. add it again to retry.";
+  return `${refIdForShow(show)}${isShowActive(show) ? "" : " · paused"}`;
+}
+
+function updateListHead(shows) {
   const activeCount = shows.filter((s) => isShowActive(s)).length;
-  metricsTextEl.textContent = `${activeCount}/${shows.length} Shields Active`;
+  listHeadEl.hidden = !shows.length;
+  metricsTextEl.textContent = `${activeCount} of ${shows.length} shields on`;
+  toggleAllBtn.textContent = activeCount ? "Pause all" : "Enable all";
 }
 
 function rowForShow(show) {
@@ -213,8 +198,10 @@ function applyShieldState(show, active, { animate = false } = {}) {
   if (!input) return false;
 
   row.classList.toggle("show-paused", !active && !pendingKeywordSync.has(show));
+  row.querySelector(".status").textContent = statusText(show);
   if (input.checked !== active) input.checked = active;
   input.setAttribute("aria-label", shieldToggleLabel(show, active));
+  input.parentElement.title = shieldToggleLabel(show, active);
   if (animate && !active) playClapSettle(row.querySelector(".pa-clapper-ui"));
   return true;
 }
@@ -222,6 +209,7 @@ function applyShieldState(show, active, { animate = false } = {}) {
 function removeIconSvg() {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("width", "14");
   svg.setAttribute("height", "14");
   svg.setAttribute("viewBox", "0 0 24 24");
@@ -240,12 +228,8 @@ function removeIconSvg() {
 
 function renderShows(shows) {
   listEl.innerHTML = "";
-  updateShieldCount(shows);
-
-  const isEmpty = !shows.length;
-  emptyEl.classList.toggle("hidden", !isEmpty);
-  if (pauseAllBtn) pauseAllBtn.disabled = isEmpty;
-  if (enableAllBtn) enableAllBtn.disabled = isEmpty;
+  updateListHead(shows);
+  emptyEl.hidden = shows.length > 0;
 
   shows.forEach((show) => {
     const li = document.createElement("li");
@@ -253,13 +237,9 @@ function renderShows(shows) {
     li.dataset.show = show;
     if (!isShowActive(show) && !pendingKeywordSync.has(show)) li.classList.add("show-paused");
 
-    const posterWrap = document.createElement("div");
-    posterWrap.className = "poster-wrap";
-
     const posterImg = document.createElement("img");
     posterImg.className = "poster";
     fillPosterImg(posterImg, posterUrlFromPath(showThumbnails[show]), show);
-    posterWrap.appendChild(posterImg);
 
     const meta = document.createElement("div");
     meta.className = "meta-content";
@@ -269,20 +249,15 @@ function renderShows(shows) {
     titleEl.textContent = show;
 
     const statusLine = document.createElement("span");
-    statusLine.className = "show-sync-status";
+    statusLine.className = "status";
     statusLine.setAttribute("aria-live", "polite");
+    statusLine.textContent = statusText(show);
 
-    const refEl = document.createElement("span");
-    refEl.className = "ref-code";
-    refEl.textContent = refIdForShow(show);
-
-    meta.append(titleEl, statusLine, refEl);
-
-    const actions = document.createElement("div");
-    actions.className = "actions";
+    meta.append(titleEl, statusLine);
 
     const toggleBtn = document.createElement("label");
-    toggleBtn.className = "toggle-btn pa-clapper";
+    toggleBtn.className = "toggle-btn";
+    toggleBtn.title = shieldToggleLabel(show, isShowActive(show));
     const swInput = document.createElement("input");
     swInput.type = "checkbox";
     swInput.className = "pa-clapper-input";
@@ -293,7 +268,8 @@ function renderShows(shows) {
 
     const removeBtn = document.createElement("button");
     removeBtn.type = "button";
-    removeBtn.className = "delete-btn";
+    removeBtn.className = "icon-btn delete-btn";
+    removeBtn.title = `Remove ${show}`;
     removeBtn.dataset.show = show;
     removeBtn.setAttribute("aria-label", `Remove ${show}`);
     removeBtn.appendChild(removeIconSvg());
@@ -303,21 +279,11 @@ function renderShows(shows) {
       li.setAttribute("aria-busy", "true");
       swInput.disabled = true;
       removeBtn.disabled = true;
-      statusLine.textContent = "Reading the script…";
-      const overlay = document.createElement("div");
-      overlay.className = "poster-loading-overlay";
-      overlay.setAttribute("aria-hidden", "true");
-      const spin = document.createElement("div");
-      spin.className = "poster-loading-spinner";
-      overlay.appendChild(spin);
-      posterWrap.appendChild(overlay);
     } else if (failedKeywordSync.has(show)) {
       li.classList.add("is-error");
-      statusLine.textContent = "Couldn't read the script — try re-adding it.";
     }
 
-    actions.append(toggleBtn, removeBtn);
-    li.append(posterWrap, meta, actions);
+    li.append(posterImg, meta, toggleBtn, removeBtn);
     listEl.appendChild(li);
   });
 }
@@ -340,7 +306,9 @@ function renderWarning() {
   warningEl.hidden = !text;
 }
 
-openSettingsBtn.addEventListener("click", () => chrome.runtime.openOptionsPage());
+["openSettingsBtn", "warningSettingsBtn"].forEach((id) => {
+  document.getElementById(id).addEventListener("click", () => chrome.runtime.openOptionsPage());
+});
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "local" || !changes.protectionIssue) return;
@@ -389,16 +357,12 @@ function requestShowRemoval(show) {
   });
 }
 
-async function addShow() {
-  if (!hasValidTmdbSelection(selectedSuggestion)) return;
-
-  const show = selectedSuggestion.title.trim();
-  const tmdbSel = selectedSuggestion;
+async function addShow(tmdbSel) {
+  const show = String(tmdbSel?.title || "").trim();
+  if (!show || tmdbSel.id == null || !tmdbSel.mediaType) return;
 
   inputEl.value = "";
-  selectedSuggestion = null;
-  syncAddButtonState();
-  hideSuggestions();
+  cancelSearch();
 
   const shows = await loadSyncState();
   const exists = shows.some((item) => item.toLowerCase() === show.toLowerCase());
@@ -432,22 +396,25 @@ async function addShow() {
   }
 }
 
-addBtn.addEventListener("click", addShow);
 inputEl.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") addShow();
+  if (event.key === "Escape" && inputEl.value) {
+    event.preventDefault(); // Clears the search instead of closing the popup.
+    inputEl.value = "";
+    cancelSearch();
+  } else if (event.key === "Enter") {
+    addShow(suggestions[highlightedIndex]);
+  } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    if (!suggestions.length) return;
+    event.preventDefault();
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    highlightSuggestion((highlightedIndex + step + suggestions.length) % suggestions.length);
+  }
 });
 
 inputEl.addEventListener("input", () => {
-  selectedSuggestion = null;
-  syncAddButtonState();
   const query = inputEl.value.trim();
-  if (query.length < 2) {
-    clearTimeout(searchDebounce);
-    latestSearchToken += 1;
-    hideSuggestions();
-    return;
-  }
-  searchTmdbSuggestions(query);
+  if (query.length < 2) cancelSearch();
+  else searchTmdbSuggestions(query);
 });
 
 listEl.addEventListener("change", async (event) => {
@@ -460,7 +427,7 @@ listEl.addEventListener("change", async (event) => {
   activeShowMap[showToToggle] = active;
   await saveSyncState(shows);
   applyShieldState(showToToggle, active, { animate: true });
-  updateShieldCount(shows);
+  updateListHead(shows);
 });
 
 listEl.addEventListener("click", async (event) => {
@@ -485,76 +452,76 @@ listEl.addEventListener("click", async (event) => {
 });
 
 function hideSuggestions() {
-  suggestionsEl.classList.add("hidden");
+  suggestionsEl.hidden = true;
   suggestionsEl.innerHTML = "";
+  suggestions = [];
+  highlightedIndex = -1;
+  inputEl.setAttribute("aria-expanded", "false");
+  inputEl.removeAttribute("aria-activedescendant");
 }
 
-function selectSuggestion(suggestion) {
-  selectedSuggestion = suggestion;
-  inputEl.value = suggestion.title;
+/** Also drops a search still on its way, so its results cannot pop up later. */
+function cancelSearch() {
+  clearTimeout(searchDebounce);
+  latestSearchToken += 1;
   hideSuggestions();
-  syncAddButtonState();
 }
 
-function suggestionThumbFallback() {
-  const fallback = document.createElement("div");
-  fallback.className = "suggestion-thumb-fallback";
-  fallback.textContent = "—";
-  return fallback;
+function highlightSuggestion(index) {
+  highlightedIndex = index;
+  Array.from(suggestionsEl.children).forEach((item, i) => {
+    item.setAttribute("aria-selected", String(i === index));
+    if (i !== index) return;
+    inputEl.setAttribute("aria-activedescendant", item.id);
+    item.scrollIntoView?.({ block: "nearest" });
+  });
 }
 
 function renderSuggestions(results) {
-  suggestionsEl.innerHTML = "";
+  hideSuggestions();
+  suggestionsEl.hidden = false;
+  inputEl.setAttribute("aria-expanded", "true");
+
   if (!results.length) {
-    hideSuggestions();
+    const note = document.createElement("li");
+    note.className = "suggestion-note";
+    note.setAttribute("role", "status");
+    note.textContent = "No titles found";
+    suggestionsEl.appendChild(note);
     return;
   }
 
-  results.forEach((result) => {
+  results.forEach((result, index) => {
     const item = document.createElement("li");
+    item.id = `suggestion-${index}`;
     item.className = "suggestion-item";
-    item.dataset.id = String(result.id);
-    item.dataset.title = result.title;
-    item.dataset.year = result.year || "";
-    item.dataset.mediaType = result.mediaType;
-    item.dataset.posterPath = result.posterPath || "";
+    item.setAttribute("role", "option");
 
-    const thumbWrap = document.createElement("div");
-    thumbWrap.className = "suggestion-thumb-wrap";
-    const url = posterUrlFromPath(result.posterPath);
-    if (!url) {
-      thumbWrap.appendChild(suggestionThumbFallback());
-    } else {
-      const img = document.createElement("img");
-      img.src = url;
-      img.alt = "";
-      img.loading = "lazy";
-      img.decoding = "async";
-      img.referrerPolicy = "no-referrer";
-      img.addEventListener("error", () => {
-        thumbWrap.replaceChildren(suggestionThumbFallback());
-      });
-      thumbWrap.appendChild(img);
-    }
+    const poster = document.createElement("img");
+    poster.className = "poster";
+    fillPosterImg(poster, posterUrlFromPath(result.posterPath));
 
     const title = document.createElement("div");
-    title.className = "suggestion-title";
+    title.className = "title";
     title.textContent = result.title;
 
     const meta = document.createElement("div");
-    meta.className = "suggestion-meta";
-    const mediaLabel = result.mediaType === "tv" ? "TV" : "MOV";
-    meta.textContent = `${mediaLabel}${result.year ? ` · ${result.year}` : ""}`;
+    meta.className = "status";
+    meta.textContent = [result.mediaType === "tv" ? "TV show" : "Movie", result.year].filter(Boolean).join(" · ");
 
     const textWrap = document.createElement("div");
     textWrap.className = "suggestion-text";
     textWrap.append(title, meta);
 
-    item.append(thumbWrap, textWrap);
+    item.append(poster, textWrap);
+    item.addEventListener("click", () => addShow(result));
+    item.addEventListener("pointermove", () => {
+      if (highlightedIndex !== index) highlightSuggestion(index);
+    });
     suggestionsEl.appendChild(item);
   });
-
-  suggestionsEl.classList.remove("hidden");
+  suggestions = results;
+  highlightSuggestion(0);
 }
 
 function searchTmdbSuggestions(query) {
@@ -575,20 +542,8 @@ function searchTmdbSuggestions(query) {
   }, 220);
 }
 
-suggestionsEl.addEventListener("click", (event) => {
-  const item = event.target.closest(".suggestion-item");
-  if (!item) return;
-  selectSuggestion({
-    id: Number(item.dataset.id),
-    title: item.dataset.title,
-    year: item.dataset.year || "",
-    mediaType: item.dataset.mediaType,
-    posterPath: item.dataset.posterPath || "",
-  });
-});
-
 document.addEventListener("click", (event) => {
-  if (!event.target.closest(".input-wrap-v0")) hideSuggestions();
+  if (!event.target.closest(".search")) cancelSearch();
 });
 
 async function setAllShields(active) {
@@ -598,14 +553,15 @@ async function setAllShields(active) {
   });
   await saveSyncState(shows);
   const allApplied = shows.every((show) => applyShieldState(show, active, { animate: true }));
-  if (allApplied) updateShieldCount(shows);
+  if (allApplied) updateListHead(shows);
   else renderShows(shows);
 }
 
-pauseAllBtn?.addEventListener("click", () => setAllShields(false));
-enableAllBtn?.addEventListener("click", () => setAllShields(true));
+toggleAllBtn.addEventListener("click", async () => {
+  const shows = await loadSyncState();
+  setAllShields(!shows.some((show) => isShowActive(show)));
+});
 
 Promise.all([loadSyncState(), loadThumbnails()]).then(([shows]) => {
   renderShows(shows);
-  syncAddButtonState();
 });

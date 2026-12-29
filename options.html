@@ -1,700 +1,426 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>plot armor — settings</title>
-  <link
-    href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,600,700&display=swap"
-    rel="stylesheet"
-  />
-  <link
-    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap"
-    rel="stylesheet"
-  />
-  <style>
-    :root {
-      color-scheme: dark;
-      --background: #100c0a;
-      --foreground: #f3e7d6;
-      --secondary: #1c1714;
-      --muted-foreground: #9a8775;
-      --border: #2c231d;
-      --input: #2c231d;
-      --primary: #ff9e3d;
-      --accent: #ff5e7e;
-      --radius: 8px;
-      --font-sans: "Satoshi", system-ui, -apple-system, sans-serif;
-      --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
-    }
-
-    * {
-      box-sizing: border-box;
-    }
-
-    body {
-      margin: 0;
-      min-height: 100vh;
-      background: var(--background);
-      color: var(--foreground);
-      font-family: var(--font-sans);
-      font-size: 14px;
-      line-height: 1.45;
-      -webkit-font-smoothing: auto;
-      text-rendering: optimizeLegibility;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 40px 20px;
-    }
-
-    .page-root {
-      position: relative;
-      max-width: 640px;
-      width: 100%;
-      border-radius: var(--radius);
-      border: 1px solid var(--border);
-      background: var(--background);
-      overflow: hidden;
-    }
-
-    .page-root::before {
-      content: "";
-      position: absolute;
-      inset: 0;
-      pointer-events: none;
-      z-index: 50;
-      background: repeating-linear-gradient(
-        to bottom,
-        rgba(0, 0, 0, 0) 0px,
-        rgba(0, 0, 0, 0) 2px,
-        rgba(0, 0, 0, 0.18) 3px,
-        rgba(0, 0, 0, 0.18) 3px
-      );
-      mix-blend-mode: multiply;
-    }
-
-    .crt-glow {
-      pointer-events: none;
-      position: absolute;
-      inset: 0;
-      background:
-        radial-gradient(120% 80% at 50% 0%, rgba(255, 158, 61, 0.1), transparent 60%),
-        radial-gradient(120% 90% at 50% 110%, rgba(255, 94, 126, 0.1), transparent 55%);
-    }
-
-    .page-inner {
-      position: relative;
-      z-index: 10;
-    }
-
-    .header {
-      padding: 24px 24px 0;
-    }
-
-    .header-brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin-bottom: 6px;
-    }
-
-    .header-logo {
-      width: 26px;
-      height: 26px;
-      display: block;
-      flex-shrink: 0;
-      mix-blend-mode: screen;
-      opacity: 0.88;
-    }
-
-    h1 {
-      margin: 0;
-      font-size: 18px;
-      font-weight: 600;
-      letter-spacing: -0.02em;
-      color: var(--foreground);
-      text-transform: lowercase;
-    }
-
-    .subtitle {
-      margin: 0;
-      font-family: var(--font-sans);
-      font-size: 13px;
-      font-weight: 500;
-      color: var(--muted-foreground);
-    }
-
-    .accent-stripe {
-      display: flex;
-      gap: 2px;
-      height: 4px;
-      margin: 16px 24px 0;
-      border-radius: 999px;
-      overflow: hidden;
-      opacity: 0.8;
-    }
-
-    .accent-stripe span {
-      flex: 1;
-    }
-
-    .accent-stripe span:nth-child(1) { background: #ffc857; }
-    .accent-stripe span:nth-child(2) { background: #ff9e3d; }
-    .accent-stripe span:nth-child(3) { background: #ff7a4d; }
-    .accent-stripe span:nth-child(4) { background: #ff5e7e; }
-    .accent-stripe span:nth-child(5) { background: #d94f6c; }
-
-    .content {
-      padding: 24px;
-    }
-
-    .form-group {
-      margin-bottom: 24px;
-    }
-
-    .form-group:last-of-type {
-      margin-bottom: 0;
-    }
-
-    label {
-      display: block;
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--foreground);
-      margin-bottom: 8px;
-    }
-
-    input[type="password"],
-    input[type="text"] {
-      width: 100%;
-      height: 40px;
-      border-radius: var(--radius);
-      border: 1px solid var(--border);
-      background: color-mix(in srgb, var(--secondary) 60%, transparent);
-      padding: 0 12px;
-      font-size: 13px;
-      font-family: var(--font-sans);
-      font-weight: 500;
-      color: var(--foreground);
-      outline: none;
-      transition: border-color 0.15s ease, box-shadow 0.15s ease;
-    }
-
-    input[type="password"]::placeholder,
-    input[type="text"]::placeholder {
-      color: var(--muted-foreground);
-      opacity: 0.7;
-    }
-
-    input[type="password"]:focus,
-    input[type="text"]:focus {
-      border-color: var(--primary);
-      box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 40%, transparent);
-    }
-
-    .hint {
-      margin-top: 6px;
-      font-family: var(--font-sans);
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--muted-foreground);
-      line-height: 1.5;
-    }
-
-    .hint a {
-      color: var(--primary);
-      text-decoration: none;
-      font-weight: 500;
-    }
-
-    .hint a:hover {
-      color: var(--accent);
-      text-decoration: underline;
-      text-underline-offset: 2px;
-    }
-
-    .button-group {
-      display: flex;
-      gap: 8px;
-      margin-top: 28px;
-    }
-
-    button {
-      flex: 1;
-      height: 40px;
-      padding: 0 16px;
-      border-radius: var(--radius);
-      font-family: var(--font-sans);
-      font-size: 13px;
-      font-weight: 500;
-      cursor: pointer;
-      transition:
-        background 0.15s ease,
-        border-color 0.15s ease,
-        color 0.15s ease;
-    }
-
-    .btn-save {
-      border: 1px solid var(--primary);
-      background: var(--primary);
-      color: #1a120c;
-    }
-
-    .btn-save:hover {
-      background: #ffb35c;
-      border-color: #ffb35c;
-    }
-
-    .btn-clear {
-      border: 1px solid var(--border);
-      background: color-mix(in srgb, var(--secondary) 60%, transparent);
-      color: var(--foreground);
-    }
-
-    .btn-clear:hover {
-      border-color: color-mix(in srgb, var(--accent) 50%, transparent);
-      background: color-mix(in srgb, var(--accent) 10%, transparent);
-      color: var(--accent);
-    }
-
-    .status {
-      margin-top: 16px;
-      padding: 12px 14px;
-      border-radius: var(--radius);
-      font-family: var(--font-sans);
-      font-size: 13px;
-      font-weight: 500;
-      display: none;
-      border: 1px solid transparent;
-    }
-
-    .status.success {
-      background: color-mix(in srgb, var(--primary) 12%, transparent);
-      border-color: color-mix(in srgb, var(--primary) 35%, transparent);
-      color: var(--primary);
-    }
-
-    .status.error {
-      background: color-mix(in srgb, var(--accent) 12%, transparent);
-      border-color: color-mix(in srgb, var(--accent) 35%, transparent);
-      color: var(--accent);
-    }
-
-    .status.show {
-      display: block;
-      animation: slideIn 0.2s ease;
-    }
-
-    @keyframes slideIn {
-      from {
-        opacity: 0;
-        transform: translateY(-4px);
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>plot armor settings</title>
+    <link
+      href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,600,700&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        color-scheme: dark;
+        --background: #100c0a;
+        --surface: #1c1714;
+        --surface-hover: #28201b;
+        --border: #2f261f;
+        --foreground: #f3e7d6;
+        --muted-foreground: #a08d7a;
+        --primary: #ff9e3d;
+        --danger: #ff5e7e;
+        --radius: 8px;
+        --font-sans: "Satoshi", system-ui, -apple-system, "Segoe UI", sans-serif;
+        --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
       }
-      to {
-        opacity: 1;
-        transform: translateY(0);
+
+      * {
+        box-sizing: border-box;
       }
-    }
 
-    .footer {
-      border-top: 1px solid var(--border);
-      padding: 16px 24px;
-      text-align: center;
-    }
+      [hidden] {
+        display: none !important;
+      }
 
-    .footer-text {
-      margin: 0;
-      font-family: var(--font-sans);
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--muted-foreground);
-      line-height: 1.5;
-    }
+      body {
+        margin: 0;
+        background: var(--background);
+        color: var(--foreground);
+        font: 500 15px/1.5 var(--font-sans);
+      }
 
-    .hidden {
-      display: none !important;
-    }
+      /* Old-screen look: a warm glow with scanlines over everything. */
+      .crt {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+      }
 
-    .section-divider {
-      margin: 28px 0 20px;
-      border: 0;
-      border-top: 1px solid var(--border);
-    }
+      .crt-glow {
+        z-index: -1;
+        background:
+          radial-gradient(120% 80% at 50% 0%, rgba(255, 158, 61, 0.11), transparent 60%),
+          radial-gradient(120% 90% at 50% 110%, rgba(255, 94, 126, 0.11), transparent 55%);
+      }
 
-    .section-heading {
-      margin: 0 0 6px;
-      font-size: 15px;
-      font-weight: 600;
-      color: var(--foreground);
-      text-transform: lowercase;
-    }
+      .crt-lines {
+        z-index: 50;
+        background: repeating-linear-gradient(rgba(0, 0, 0, 0.17) 0 1px, transparent 1px 3px);
+      }
 
-    .section-note {
-      margin: 0 0 16px;
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--muted-foreground);
-      line-height: 1.5;
-    }
+      .accent-stripe {
+        height: 4px;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #ffc857 20%, #ff9e3d 0 40%, #ff7a4d 0 60%, #ff5e7e 0 80%, #d94f6c 0);
+        opacity: 0.85;
+        margin-top: 16px;
+        box-shadow: 0 1px 14px -2px rgba(255, 158, 61, 0.5);
+      }
 
-    .reports-toolbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 12px;
-    }
+      main {
+        max-width: 640px;
+        margin: 0 auto;
+        padding: 40px 20px 72px;
+      }
 
-    #reportsCount {
-      font-size: 12px;
-      font-weight: 500;
-      font-variant-numeric: tabular-nums;
-      color: var(--muted-foreground);
-    }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+      }
 
-    .reports-actions {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
+      header img {
+        width: 30px;
+        height: 30px;
+        mix-blend-mode: screen;
+      }
 
-    .link-cmd {
-      border: 0;
-      background: none;
-      padding: 0;
-      font-family: var(--font-sans);
-      font-size: 12px;
-      font-weight: 500;
-      text-transform: lowercase;
-      color: var(--muted-foreground);
-      cursor: pointer;
-      text-decoration: underline;
-      text-decoration-color: color-mix(in srgb, var(--muted-foreground) 40%, transparent);
-      text-underline-offset: 4px;
-    }
+      h1 {
+        margin: 0;
+        font-size: 22px;
+        letter-spacing: -0.015em;
+      }
 
-    .link-cmd:hover:not(:disabled) {
-      color: var(--accent);
-      text-decoration-color: var(--accent);
-    }
+      section {
+        margin-top: 36px;
+      }
 
-    .link-cmd:disabled {
-      opacity: 0.4;
-      cursor: default;
-      pointer-events: none;
-    }
+      h2 {
+        margin: 0 0 4px;
+        font-size: 17px;
+        text-transform: lowercase;
+        letter-spacing: -0.01em;
+      }
 
-    .confirm-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 12px;
-      padding: 12px 14px;
-      border-radius: var(--radius);
-      border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-      background: color-mix(in srgb, var(--accent) 10%, transparent);
-    }
+      .note {
+        margin: 0 0 16px;
+        font-size: 14px;
+        color: var(--muted-foreground);
+      }
 
-    .confirm-bar p {
-      margin: 0;
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--foreground);
-      line-height: 1.4;
-    }
+      a {
+        color: var(--primary);
+        text-underline-offset: 3px;
+      }
 
-    .confirm-bar-actions {
-      display: flex;
-      gap: 8px;
-      flex-shrink: 0;
-    }
+      label {
+        display: block;
+        margin: 16px 0 6px;
+        font-size: 14px;
+        font-weight: 600;
+      }
 
-    .btn-confirm-danger {
-      height: 32px;
-      padding: 0 12px;
-      flex: none;
-      border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
-      background: color-mix(in srgb, var(--accent) 18%, transparent);
-      color: var(--foreground);
-      font-size: 12px;
-    }
+      .label-row {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 13px;
+      }
 
-    .btn-confirm-danger:hover {
-      background: color-mix(in srgb, var(--accent) 28%, transparent);
-    }
+      input {
+        width: 100%;
+        height: 42px;
+        padding: 0 12px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--surface);
+        color: inherit;
+        font: inherit;
+        outline: none;
+      }
 
-    .btn-confirm-cancel {
-      height: 32px;
-      padding: 0 12px;
-      flex: none;
-      border: 1px solid var(--border);
-      background: color-mix(in srgb, var(--secondary) 60%, transparent);
-      color: var(--muted-foreground);
-      font-size: 12px;
-    }
+      input::placeholder {
+        color: var(--muted-foreground);
+        opacity: 0.7;
+      }
 
-    .reports-scroll {
-      max-height: 360px;
-      overflow-y: auto;
-      padding-right: 4px;
-      scrollbar-width: thin;
-      scrollbar-color: rgba(154, 135, 117, 0.55) transparent;
-    }
+      input:focus {
+        border-color: var(--primary);
+      }
 
-    .metrics-panel {
-      margin: 0 0 12px;
-      padding: 14px 16px;
-      border-radius: var(--radius);
-      border: 1px solid var(--border);
-      background: color-mix(in srgb, var(--secondary) 40%, transparent);
-      font-family: var(--font-mono);
-      font-size: 12px;
-      line-height: 1.55;
-      color: var(--foreground);
-      white-space: pre-wrap;
-      overflow-x: auto;
-    }
+      button {
+        height: 38px;
+        padding: 0 16px;
+        border: 0;
+        border-radius: var(--radius);
+        background: var(--surface-hover);
+        color: var(--foreground);
+        font: 600 14px/1 var(--font-sans);
+        cursor: pointer;
+      }
 
-    #reportsEmpty {
-      margin: 0;
-      padding: 20px 0;
-      text-align: center;
-      font-size: 13px;
-      font-weight: 500;
-      color: var(--muted-foreground);
-    }
+      button:hover {
+        background: var(--border);
+      }
 
-    #reportsList {
-      margin: 0;
-      padding: 0;
-      list-style: none;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
+      button:focus-visible,
+      a:focus-visible,
+      summary:focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: 2px;
+      }
 
-    .report-card {
-      padding: 12px;
-      border-radius: var(--radius);
-      border: 1px solid var(--border);
-      background: color-mix(in srgb, var(--secondary) 40%, transparent);
-    }
+      button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
 
-    .report-card-header {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 6px;
-    }
+      .btn-primary {
+        background: var(--primary);
+        color: #201509;
+      }
 
-    .report-show {
-      margin: 0;
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--foreground);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
+      .btn-primary:hover {
+        background: #ffb35c;
+      }
 
-    .report-time {
-      flex-shrink: 0;
-      font-family: var(--font-mono);
-      font-size: 10px;
-      font-weight: 500;
-      color: var(--muted-foreground);
-    }
+      .btn-danger {
+        color: var(--danger);
+      }
 
-    .report-meta {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-bottom: 8px;
-    }
+      .text-btn {
+        height: auto;
+        padding: 2px 0;
+        background: none;
+        font-size: 13px;
+        color: var(--muted-foreground);
+      }
 
-    .report-tag {
-      display: inline-block;
-      padding: 2px 6px;
-      border-radius: 4px;
-      font-family: var(--font-mono);
-      font-size: 10px;
-      font-weight: 500;
-      color: var(--muted-foreground);
-      background: color-mix(in srgb, var(--border) 60%, transparent);
-    }
+      .text-btn:hover:not(:disabled) {
+        background: none;
+        color: var(--foreground);
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
 
-    .report-tag--reason {
-      color: var(--primary);
-      background: color-mix(in srgb, var(--primary) 12%, transparent);
-    }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 10px;
+      }
 
-    .report-snippet {
-      margin: 0 0 8px;
-      max-height: 96px;
-      overflow-y: auto;
-      font-size: 12px;
-      line-height: 1.45;
-      color: color-mix(in srgb, var(--foreground) 88%, transparent);
-      word-break: break-word;
-    }
+      .form-actions {
+        margin-top: 18px;
+      }
 
-    .report-link {
-      display: inline-block;
-      max-width: 100%;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      font-family: var(--font-mono);
-      font-size: 10px;
-      color: var(--accent);
-      text-decoration: none;
-    }
+      .status {
+        font-size: 14px;
+        color: var(--primary);
+      }
 
-    .report-link:hover {
-      text-decoration: underline;
-    }
+      .status.error {
+        color: var(--danger);
+      }
 
-    /* Text-style buttons opt out of the global `button` sizing meant for Save / Clear. */
-    .link-cmd,
-    .report-copy-btn {
-      flex: none;
-      height: auto;
-    }
+      .tabs {
+        display: flex;
+        gap: 4px;
+        width: fit-content;
+        max-width: 100%;
+        margin-bottom: 12px;
+        padding: 4px;
+        border-radius: var(--radius);
+        background: var(--surface);
+      }
 
-    .report-copy-btn {
-      display: block;
-      margin-top: 8px;
-      border: 0;
-      background: none;
-      padding: 0;
-      font-size: 11px;
-      font-weight: 500;
-      color: var(--muted-foreground);
-      cursor: pointer;
-      text-decoration: underline;
-      text-underline-offset: 3px;
-    }
+      .tabs button {
+        height: 32px;
+        padding: 0 12px;
+        border-radius: 7px;
+        background: none;
+        color: var(--muted-foreground);
+        font-size: 13px;
+      }
 
-    .report-copy-btn:hover {
-      color: var(--primary);
-    }
-  </style>
-</head>
-<body>
-  <div class="page-root">
-    <div class="crt-glow" aria-hidden="true"></div>
-    <div class="page-inner">
-      <div class="header">
-        <div class="header-brand">
-          <img class="header-logo" src="icons/logo-pa.png" alt="" width="26" height="26" />
-          <h1>plot armor settings</h1>
-        </div>
-        <p class="subtitle">Configure API keys for spoiler detection</p>
-      </div>
+      .tabs button[aria-pressed="true"] {
+        background: var(--border);
+        color: var(--foreground);
+      }
 
-      <div class="accent-stripe" aria-hidden="true">
-        <span></span>
-        <span></span>
-        <span></span>
-        <span></span>
-        <span></span>
-      </div>
+      .spread {
+        justify-content: space-between;
+        margin-bottom: 10px;
+        font-size: 14px;
+      }
 
-      <div class="content">
+      .empty {
+        margin: 0;
+        padding: 26px 16px;
+        border-radius: var(--radius);
+        background: var(--surface);
+        text-align: center;
+        color: var(--muted-foreground);
+      }
+
+      #reportsList {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .report {
+        padding: 14px 0;
+        border-top: 1px solid var(--border);
+      }
+
+      .report p {
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+
+      .report-details {
+        margin-top: 6px;
+        font: 400 12px/1.5 var(--font-mono);
+        color: var(--muted-foreground);
+      }
+
+      .report-details strong {
+        color: var(--foreground);
+      }
+
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 10px;
+        margin: 0;
+      }
+
+      .stats div {
+        display: flex;
+        flex-direction: column-reverse;
+        padding: 14px;
+        border-radius: var(--radius);
+        background: var(--surface);
+      }
+
+      .stats dd {
+        margin: 0;
+        font: 500 24px/1.25 var(--font-mono);
+        color: var(--primary);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .stats dt {
+        font-size: 13px;
+        color: var(--muted-foreground);
+      }
+
+      details {
+        margin: 14px 0 10px;
+        font-size: 14px;
+      }
+
+      summary {
+        width: fit-content;
+        color: var(--muted-foreground);
+        cursor: pointer;
+      }
+
+      pre {
+        overflow-x: auto;
+        margin: 10px 0 0;
+        padding: 14px;
+        border-radius: var(--radius);
+        background: var(--surface);
+        font: 12px/1.6 var(--font-mono);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="crt crt-glow" aria-hidden="true"></div>
+    <div class="crt crt-lines" aria-hidden="true"></div>
+    <main>
+      <header>
+        <img src="icons/logo-pa.png" alt="" />
+        <h1>plot armor settings</h1>
+      </header>
+      <div class="accent-stripe" aria-hidden="true"></div>
+
+      <section aria-labelledby="keysHeading">
+        <h2 id="keysHeading">Keys</h2>
+        <p class="note">Saved on this computer only. Each key is sent only to the service it belongs to.</p>
         <form id="optionsForm">
-          <div class="form-group">
-            <label for="openaiKey">OpenAI API Key</label>
-            <input
-              type="password"
-              id="openaiKey"
-              placeholder="sk-proj-..."
-              autocomplete="off"
-            />
-            <p class="hint">
-              Required for semantic spoiler detection.
-              <a href="https://platform.openai.com/api-keys" target="_blank">get key →</a>
-            </p>
+          <div class="label-row">
+            <label for="openaiKey">OpenAI key, for spotting spoilers</label>
+            <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">Get a key</a>
           </div>
+          <input type="password" id="openaiKey" placeholder="sk-proj-…" autocomplete="off" />
 
-          <div class="form-group">
-            <label for="tmdbToken">TMDB Read Access Token</label>
-            <input
-              type="password"
-              id="tmdbToken"
-              placeholder="eyJhbGciOiJIUzI1NiJ9..."
-              autocomplete="off"
-            />
-            <p class="hint">
-              Required for searching and adding shows.
-              <a href="https://www.themoviedb.org/settings/api" target="_blank">get token →</a>
-            </p>
+          <div class="label-row">
+            <label for="tmdbToken">TMDB read access token, for finding titles</label>
+            <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Get a token</a>
           </div>
+          <input type="password" id="tmdbToken" placeholder="eyJhbGciOi…" autocomplete="off" />
 
-          <div class="button-group">
-            <button type="submit" class="btn-save">Save Settings</button>
-            <button type="button" id="clearBtn" class="btn-clear">Clear Keys</button>
+          <div class="row form-actions">
+            <button type="submit" class="btn-primary">Save keys</button>
+            <button type="button" id="clearBtn">Remove keys</button>
+            <span id="status" class="status" role="status"></span>
           </div>
-
-          <div id="status" class="status"></div>
         </form>
+      </section>
 
-        <hr class="section-divider" />
-
-        <section id="metricsSection" aria-labelledby="metricsHeading">
-          <h2 id="metricsHeading" class="section-heading">detection metrics</h2>
-          <p class="section-note">
-            Local intercept and cache hit rates from spoiler checks. Counters reset when
-            <code>DETECTOR_VERSION</code> changes.
-          </p>
-          <pre id="metricsSummary" class="metrics-panel">Loading…</pre>
-          <div class="reports-toolbar">
-            <button type="button" id="copyMetricsBtn" class="link-cmd">copy stats</button>
-            <button type="button" id="resetMetricsBtn" class="link-cmd">reset</button>
-          </div>
-        </section>
-
-        <hr class="section-divider" />
-
-        <section id="reportsSection" aria-labelledby="reportsHeading">
-          <h2 id="reportsHeading" class="section-heading">false positive reports</h2>
-          <p class="section-note" id="reportsSectionNote">
-            “Not a spoiler?” saves here and is sent to Plot Armor for tuning.
-          </p>
-
-          <div id="clearReportsConfirm" class="confirm-bar hidden" role="alertdialog" aria-modal="true">
-            <p>Clear <strong id="clearReportsConfirmCount">0</strong> local report(s)? This cannot be undone.</p>
-            <div class="confirm-bar-actions">
-              <button type="button" id="clearReportsCancelBtn" class="btn-confirm-cancel">cancel</button>
-              <button type="button" id="clearReportsOkBtn" class="btn-confirm-danger">clear</button>
-            </div>
-          </div>
-
-          <div class="reports-toolbar">
-            <span id="reportsCount">0 reports</span>
-            <div class="reports-actions">
-              <button type="button" id="exportReportsBtn" class="link-cmd" disabled>export json</button>
-              <button type="button" id="clearReportsBtn" class="link-cmd" disabled>clear all</button>
-            </div>
-          </div>
-
-          <div class="reports-scroll">
-            <p id="reportsEmpty">No reports yet.</p>
-            <ul id="reportsList"></ul>
-          </div>
-        </section>
-      </div>
-
-      <div class="footer">
-        <p class="footer-text">
-          Keys are stored locally in your browser. OpenAI/TMDB keys are sent only to those APIs. False-positive reports are also sent to Plot Armor for tuning.
+      <section aria-labelledby="reportsHeading">
+        <h2 id="reportsHeading">Your reports</h2>
+        <p class="note">
+          Posts you flagged while browsing, up to 100 of each. They are saved on this computer, and copied to your own
+          Supabase project if you set one up.
         </p>
-      </div>
-    </div>
-  </div>
 
-  <script src="options.js"></script>
-</body>
+        <div class="tabs">
+          <button type="button" id="missedTab" aria-pressed="true"></button>
+          <button type="button" id="wrongTab" aria-pressed="false"></button>
+        </div>
+
+        <div class="row spread" id="reportsActions">
+          <div class="row">
+            <button type="button" id="exportReportsBtn" class="text-btn">Export all reports</button>
+            <button type="button" id="clearReportsBtn" class="text-btn">Delete this list</button>
+            <span id="reportsStatus" class="status" role="status"></span>
+          </div>
+          <div class="row" id="clearReportsConfirm" hidden>
+            <span id="clearReportsText"></span>
+            <button type="button" id="clearReportsOkBtn" class="btn-danger">Delete</button>
+            <button type="button" id="clearReportsCancelBtn">Keep</button>
+          </div>
+        </div>
+
+        <p id="reportsEmpty" class="empty"></p>
+        <ul id="reportsList"></ul>
+      </section>
+
+      <section aria-labelledby="metricsHeading">
+        <h2 id="metricsHeading">Activity</h2>
+        <p class="note" id="metricsSince"></p>
+        <dl class="stats" id="metricsStats"></dl>
+        <details id="metricsDetails">
+          <summary>Details</summary>
+          <pre id="metricsSummary"></pre>
+        </details>
+        <div class="row">
+          <button type="button" id="copyMetricsBtn" class="text-btn">Copy details</button>
+          <button type="button" id="resetMetricsBtn" class="text-btn">Reset counts</button>
+          <span id="metricsStatus" class="status" role="status"></span>
+        </div>
+      </section>
+    </main>
+
+    <script src="options.js"></script>
+  </body>
 </html>

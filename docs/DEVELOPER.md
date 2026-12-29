@@ -8,13 +8,13 @@ Architecture, debugging, and regression testing. For install and everyday use, s
 |------|------|
 | `manifest.json` | MV3 config, permissions, CSP |
 | `popup.html` / `popup.js` | Protected titles, TMDB search, toggles |
-| `options.html` / `options.js` | API key storage (`chrome.storage.local`), detection metrics, false-positive reports |
+| `options.html` / `options.js` | API key storage (`chrome.storage.local`), reports, detection metrics |
 | `background.js` | Story context, spoiler engine, API calls, cache |
 | `content.js` | Page scan, blur/reveal, observers |
 | `tests/fixtures.json` | Fixed spoiler/non-spoiler cases |
 | `tests/run-fixtures.js` | Console runner for fixtures (service worker) |
 | `tests/run-fixtures-cli.js` | Node runner for fixtures (no browser) |
-| `tests/protection.test.js` | Checks that shield list changes never drop protection: `node --test tests/protection.test.js` |
+| `tests/protection.test.js` | Checks that list changes, AI failures and a report server outage never lose anything: `node --test tests/protection.test.js` |
 
 **Stack:** Chrome MV3, vanilla JS, OpenAI Chat Completions, TMDB API, `chrome.storage` (sync + local), `MutationObserver` + `IntersectionObserver`.
 
@@ -60,18 +60,21 @@ High-signal patterns can short-circuit to blur or hard-allow (e.g. relationship 
 - **Quote tweets:** quoted-card text merged into the snippet sent for classification.
 - **Prefetch:** larger intersection margin (~1400px) + eager queueing for near-viewport nodes.
 - **Reddit:** reveal is **per comment** on threads; feed posts target `shreddit-post` (the wrapping `<article data-post-id>` shell is ignored so the card is not evaluated twice). **not a spoiler?** on feed posts is placed in the action row beside Share when possible.
+- **YouTube:** video tiles, comments, and the watch page's title and description. YouTube reuses its nodes for new content, so they are blurred in place with CSS (never wrapped), rechecked when their text changes (`refreshChangedYouTubeContainers`), and reveals are remembered by text. Comments are checked with the video title as preceding context.
 - **Virtualized feeds (X):** removed nodes are cleaned up (unobserve + queue).
 - **Edge cases:** `image/*` documents and missing `document.head` handled without throwing; if `chrome.runtime` disappears after extension reload, scanning stops quietly for that tab (refresh after reload).
-- **X “not a spoiler?” chip:** positioned via Grok control (`aria-label="Grok actions"`, English UI); CSS fallback offset if missing.
+- **Report buttons:** `placeReportButton` puts them in each site's own action row (X: before the small icons on the right). Labels are drawn from `data-label` in CSS, so button text never ends up in the post text that gets checked.
 
-### False-positive reports
+### Reports
 
-“Not a spoiler?” appends to `chrome.storage.local` → **`false_positives`** (last **100** records: timestamp, url, show, snippet, reason, confidence, source).
+- “Not a spoiler?” appears after a reveal and saves to `chrome.storage.local` → **`false_positives`**.
+- “This was a spoiler” appears while pointing at a checked post and saves to **`missed_spoilers`**, with the titles that were on and the verdict the post got. It can be undone.
+- Each list keeps the last **100**. With an ingest URL in `.env`, copies are also sent to Supabase (`kind` in the `raw` column tells the two apart). If the server is down, reports wait and are tried again after an hour, when the service worker next starts or another report is made. Missed spoilers are held for 10 minutes so an undo is never too late.
 
 ## Popup / storage model
 
 - **Sync:** `protectedShows`, `activeProtectedShows` (paused titles are skipped by the background check).
-- **Local:** `showContexts`, `showThumbnails`, `evalCache`, `false_positives`.
+- **Local:** `showContexts`, `showThumbnails`, `evalCache`, `false_positives`, `missed_spoilers`.
 - Adds require a TMDB suggestion row (id + media type); free-text titles are not accepted.
 
 ## Debug checklist
@@ -81,14 +84,14 @@ High-signal patterns can short-circuit to blur or hard-allow (e.g. relationship 
 
 ```js
 chrome.storage.sync.get(["protectedShows", "activeProtectedShows"], console.log);
-chrome.storage.local.get(["showContexts", "evalCache", "false_positives", "pa_metrics"], console.log);
+chrome.storage.local.get(["showContexts", "evalCache", "false_positives", "missed_spoilers", "pa_metrics"], console.log);
 ```
 
 3. Detection metrics (local intercept %, cache hit %, LLM usage):
 
 ```js
 chrome.runtime.sendMessage({ type: "GET_METRICS" }).then((r) => console.log(r.data));
-// Or open Extension options → detection metrics → copy stats
+// Or open settings → activity → copy details
 ```
 
 4. Clear semantic verdict cache (after `DETECTOR_VERSION` or rule changes):
@@ -161,7 +164,6 @@ If `runPlotArmorFixtures is not defined`, the worker restarted — paste the scr
 - No non-TMDB / manual keyword blocking in the popup yet.
 - Default LLM escalation increases cost and latency vs a stricter local-only gate.
 - `resetAndReevaluate` on storage changes may **reveal all blurs** before re-scan — brief flash on some sites.
-- X report chip placement depends on English Grok `aria-label`.
 - Context quality depends on TMDB/Wikipedia/OpenAI behavior.
 
 ## Near-term priorities

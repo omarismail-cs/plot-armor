@@ -27,7 +27,7 @@ function openAiReply(graph) {
 }
 
 /** `openAi(body)` returns the response for each OpenAI call; `seasons` makes TMDB describe a TV show. */
-function loadBackground({ local = {}, openAi, seasons = 0 }) {
+function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", reports }) {
   for (const key of ["OPENAI_API_KEY", "TMDB_READ_ACCESS_TOKEN"]) if (!(key in local)) local[key] = "test";
   let writes = 0;
   let badge = "";
@@ -50,6 +50,8 @@ function loadBackground({ local = {}, openAi, seasons = 0 }) {
     console: quietConsole,
     fetch: async (url, init) => {
       if (String(url).includes("api.openai.com")) return openAi(JSON.parse(init.body), init);
+      if (url === ".env") return { ok: Boolean(env), text: async () => env };
+      if (url === "https://reports.example/") return reports(JSON.parse(init.body).report, init);
       if (seasons && String(url).includes("api.themoviedb.org")) return { ok: true, json: async () => tv };
       return { ok: false, status: 404, text: async () => "" };
     },
@@ -62,8 +64,8 @@ function loadBackground({ local = {}, openAi, seasons = 0 }) {
     AbortSignal,
     chrome: {
       action: { setBadgeText: ({ text }) => (badge = text), setBadgeBackgroundColor() {} },
-      storage: { local: area(local), sync: area({}), onChanged: { addListener: (fn) => (onStorageChanged = fn) } },
-      runtime: { onMessage: { addListener: (fn) => (onMessage = fn) }, onStartup: { addListener() {} }, getPlatformInfo: async () => ({}) },
+      storage: { local: area(local), sync: area(sync), onChanged: { addListener: (fn) => (onStorageChanged = fn) } },
+      runtime: { onMessage: { addListener: (fn) => (onMessage = fn) }, onStartup: { addListener() {} }, getURL: (file) => file, getPlatformInfo: async () => ({}) },
     },
   };
   vm.createContext(sandbox);
@@ -478,6 +480,98 @@ test("a new key is used at once and clears the warning", async () => {
   assert.deepEqual(used, ["Bearer test", "Bearer new-key"]);
 });
 
+// --- background.js: reports from the buttons on posts ---
+
+const REPORT_ENV = "FALSE_POSITIVE_INGEST_URL=https://reports.example/\nFALSE_POSITIVE_INGEST_KEY=k";
+
+test("a report is kept while the report server is down, and sent once it is back", async () => {
+  const sent = [];
+  let isUp = false;
+  const bg = loadBackground({
+    env: REPORT_ENV,
+    reports: async (report, init) => {
+      if (!isUp) throw new Error("no such host");
+      assert.equal(init.headers["x-plot-armor-ingest-key"], "k");
+      sent.push(report.text);
+      return { ok: true };
+    },
+  });
+  assert.equal((await bg.sendMessage({ type: "REPORT_FALSE_POSITIVE", text: "one" })).ok, true);
+  await wait(20);
+  assert.equal(bg.local.false_positives.length, 1);
+  assert.ok(bg.local.report_retry_at > Date.now(), "waits before trying again");
+
+  isUp = true;
+  bg.local.report_retry_at = 0;
+  await bg.sendMessage({ type: "REPORT_FALSE_POSITIVE", text: "two" });
+  await wait(20);
+  await bg.sendMessage({ type: "REPORT_FALSE_POSITIVE", text: "three" });
+  await wait(20);
+  assert.deepEqual(sent, ["one", "two", "three"], "each is sent once");
+});
+
+test("a report the server refuses does not block the next one", async () => {
+  const sent = [];
+  const bg = loadBackground({
+    env: REPORT_ENV,
+    reports: async (report) => {
+      sent.push(report.text);
+      return report.text === "bad" ? { ok: false, status: 400 } : { ok: true };
+    },
+  });
+  await bg.sendMessage({ type: "REPORT_FALSE_POSITIVE", text: "bad" });
+  await bg.sendMessage({ type: "REPORT_FALSE_POSITIVE", text: "good" });
+  await wait(20);
+  assert.deepEqual(sent, ["bad", "good"]);
+});
+
+test("a report deleted while others are being sent is not sent", async () => {
+  const sent = [];
+  const bg = loadBackground({
+    env: REPORT_ENV,
+    local: { false_positives: ["one", "two"].map((id) => ({ id, text: id, timestamp: new Date().toISOString() })) },
+    reports: async (report) => {
+      sent.push(report.text);
+      await wait(40);
+      return { ok: true };
+    },
+  });
+  await wait(20);
+  await bg.sendMessage({ type: "DELETE_REPORTS", list: "false_positives", ids: ["two"] });
+  await wait(80);
+  assert.deepEqual(sent, ["one"]);
+  assert.deepEqual(bg.local.false_positives.map((report) => [report.id, report.sent]), [["one", true]]);
+});
+
+test("a missed spoiler is saved with the titles that were on, and can be undone before it is sent", async () => {
+  const sent = [];
+  const bg = loadBackground({
+    env: REPORT_ENV,
+    sync: { protectedShows: ["A", "B"], activeProtectedShows: { B: false } },
+    reports: async (report) => {
+      sent.push(report);
+      return { ok: true };
+    },
+  });
+  const [first, second] = await Promise.all(
+    ["one", "two"].map((text) => bg.sendMessage({ type: "REPORT_MISSED_SPOILER", text }))
+  );
+  assert.deepEqual([...bg.local.missed_spoilers[0].activeShows], ["A"]);
+  assert.equal(bg.local.missed_spoilers.length, 2, "two quick reports are both kept");
+
+  await bg.sendMessage({ type: "DELETE_REPORTS", list: "missed_spoilers", ids: [first.data.id] });
+  assert.deepEqual(bg.local.missed_spoilers.map((report) => report.id), [second.data.id]);
+  assert.equal(sent.length, 0);
+
+  bg.local.missed_spoilers[0].timestamp = new Date(Date.now() - 11 * 60 * 1000).toISOString();
+  await bg.sendMessage({ type: "REPORT_FALSE_POSITIVE", text: "later" });
+  await wait(20);
+  assert.deepEqual(sent.map((report) => [report.text, report.kind]).sort(), [
+    ["later", "not-a-spoiler"],
+    ["two", "missed-spoiler"],
+  ]);
+});
+
 // --- content.js: the check queue ---
 
 class FakeElement {
@@ -563,7 +657,7 @@ function loadPage(count, host = "news.example") {
     },
   };
   vm.createContext(sandbox);
-  vm.runInContext(`${readSource("content.js")};globalThis.api = { enqueueEvaluation, visibleContainers, revealContainer, wasPlotArmorUserRevealed };`, sandbox);
+  vm.runInContext(`${readSource("content.js")};globalThis.api = { enqueueEvaluation, visibleContainers, revealContainer, wasPlotArmorUserRevealed, isXHost, isYouTubeHost };`, sandbox);
   posts.forEach((post) => {
     post.setAttribute("data-plot-armor-visible", "1");
     sandbox.api.visibleContainers.add(post);
@@ -591,6 +685,13 @@ function loadPage(count, host = "news.example") {
 }
 
 const isChecked = (post) => post.getAttribute("data-plot-armor-processed") === "1";
+
+test("sites are told apart by their full name", () => {
+  const isX = (host) => loadPage(0, host).isXHost();
+  assert.deepEqual(["x.com", "mobile.twitter.com", "netflix.com", "www.fedex.com"].map(isX), [true, true, false, false]);
+  const isYouTube = (host) => loadPage(0, host).isYouTubeHost();
+  assert.deepEqual(["www.youtube.com", "studio.youtube.com", "notyoutube.com"].map(isYouTube), [true, false, false]);
+});
 
 test("posts waiting in the queue are still checked after the list changes", async () => {
   const page = loadPage(12);

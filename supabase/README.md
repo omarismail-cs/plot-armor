@@ -1,6 +1,6 @@
 # Plot Armor → Supabase false-positive ingest
 
-When a user clicks **“not a spoiler?”**, the extension POSTs the report to a Supabase Edge Function, which inserts a row in `false_positive_reports`.
+When a user clicks **“not a spoiler?”** or **“this was a spoiler”**, the extension POSTs the report to a Supabase Edge Function, which inserts a row in `false_positive_reports`.
 
 **Secrets stay out of git.** Ingest URL + key live only in your local **`.env`** (gitignored). Copy from [`.env.example`](../.env.example).
 
@@ -36,7 +36,9 @@ FALSE_POSITIVE_INGEST_URL=https://YOUR_PROJECT_REF.supabase.co/functions/v1/inge
 FALSE_POSITIVE_INGEST_KEY=same-as-PLOT_ARMOR_INGEST_SECRET
 ```
 
-Reload the unpacked extension. **thanks!** on report = ingest worked.
+Reload the unpacked extension. Reports marked `sent: true` in `chrome.storage.local` have arrived.
+
+Supabase pauses free projects that are not used for a while. Nothing is lost: reports wait in the browser. Click **Resume project** in the dashboard and they are sent the next time the extension runs. **This was a spoiler** reports land in the same table, with `raw->>'kind' = 'missed-spoiler'`.
 
 `manifest.json` already allows `https://*.supabase.co/*`.
 
