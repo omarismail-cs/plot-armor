@@ -1541,10 +1541,10 @@ function getSectionHint(container) {
 const checksInFlight = new WeakMap();
 let recheckTimer = null;
 let recheckAttempts = 0;
-/** Goes up when a new OpenAI key is saved, so checks running with the old one do not count. */
+/** Goes up when the OpenAI key changes, so checks running with the old one do not count. */
 let openAiKeyVersion = 0;
-/** Only a new key helps, so there is no point in retrying on a timer. */
-const NEEDS_NEW_KEY = ["no-key", "bad-key"];
+/** Asking again would fail the same way: these need a new key, or OpenAI refused this post. */
+const NO_TIMED_RETRY = ["no-key", "bad-key", "rejected"];
 
 function recheckFailedContainers() {
   clearTimeout(recheckTimer);
@@ -1668,7 +1668,7 @@ async function evaluateContainer(container) {
       logical.setAttribute(PROCESSED_ATTR, "1");
       if (checkFailed) {
         logical.setAttribute(CHECK_FAILED_ATTR, "1");
-        if (!NEEDS_NEW_KEY.includes(verdict?.issue)) scheduleRecheck();
+        if (!NO_TIMED_RETRY.includes(verdict?.issue)) scheduleRecheck();
       } else {
         logical.removeAttribute(CHECK_FAILED_ATTR);
         // Most posts never reach the AI, so only an answer from it shows that it is back.
@@ -1878,12 +1878,12 @@ function resetAndReevaluate() {
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (observersStopped) return;
-  // The AI has a new key to try, or is answering again.
-  const hasNewKey = areaName === "local" && Boolean(changes.OPENAI_API_KEY?.newValue);
+  // The key changed, or the AI is answering again.
+  const keyChanged = areaName === "local" && Boolean(changes.OPENAI_API_KEY);
   const issueCleared =
     areaName === "local" && Boolean(changes.protectionIssue?.oldValue && !changes.protectionIssue.newValue);
-  if (hasNewKey) openAiKeyVersion += 1;
-  if (hasNewKey || issueCleared) {
+  if (keyChanged) openAiKeyVersion += 1;
+  if (keyChanged || issueCleared) {
     recheckAttempts = 0;
     recheckFailedContainers();
   }

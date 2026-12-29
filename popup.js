@@ -443,6 +443,7 @@ inputEl.addEventListener("input", () => {
   const query = inputEl.value.trim();
   if (query.length < 2) {
     clearTimeout(searchDebounce);
+    latestSearchToken += 1;
     hideSuggestions();
     return;
   }

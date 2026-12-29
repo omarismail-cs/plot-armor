@@ -397,6 +397,37 @@ test("one post does not keep calling an AI that cannot answer", async () => {
   }
 });
 
+test("a post OpenAI refuses does not count against the AI when another title was judged", async () => {
+  let calls = 0;
+  const bg = loadBackground({ openAi: async () => ((calls += 1) % 2 ? httpError(400) : notSpoiler()) });
+  const post = "Severance and Succession kept me hooked all week.";
+  const verdict = await bg.handleSemanticCheck(post, "", "", "P", "", ["Severance", "Succession"]);
+  await wait(20);
+  assert.equal(verdict.issue, "rejected");
+  assert.ok(!bg.local.judgeFailures);
+});
+
+test("a retired model is reported", async () => {
+  const bg = loadBackground({ openAi: async () => httpError(404) });
+  for (let i = 0; i < 3; i += 1) await checkPost(bg);
+  await wait(20);
+  assert.equal(bg.local.protectionIssue, "unreachable");
+});
+
+test("a bad key is reported even when another season failed for a different reason", async () => {
+  const bg = loadBackground({
+    seasons: 2,
+    openAi: async (body) => {
+      if (body.messages[1].content.includes("Season 1")) return httpError(400);
+      await wait(20);
+      return httpError(401);
+    },
+  });
+  await bg.handleShowAdded("Show", { id: 1, mediaType: "tv" });
+  await wait(20);
+  assert.equal(bg.local.protectionIssue, "bad-key");
+});
+
 test("adding a title with a bad key shows the warning too", async () => {
   const bg = loadBackground({ openAi: async () => httpError(401) });
   await bg.handleShowAdded("Show");
@@ -603,6 +634,21 @@ test("retries slow down even when other posts are checked without the AI", async
     await wait(400);
   }
   assert.deepEqual(page.longWaits, [5000, 30000, 120000]);
+});
+
+test("a post OpenAI refuses is not sent again and again", async () => {
+  const page = loadPage(1);
+  await page.answerOnce({ ok: true, data: { isSpoiler: false, checkFailed: true, issue: "rejected" } });
+  await wait(400);
+  assert.equal(page.checkCount(), 1);
+});
+
+test("clearing the key during a check sends the post again", async () => {
+  const page = loadPage(1);
+  page.changeStorage("OPENAI_API_KEY", "local", { oldValue: "old-key" });
+  await page.answerOnce({ ok: true, data: { isSpoiler: false, checkFailed: true, issue: "bad-key" } });
+  await wait(400);
+  assert.equal(page.checkCount(), 2);
 });
 
 test("a rejected key is not retried until something changes", async () => {
