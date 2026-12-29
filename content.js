@@ -192,6 +192,8 @@ async function sendExtensionMessage(message, { retries = 1 } = {}) {
       if (MESSAGE_CHANNEL_CLOSED_RE.test(msg) && attempt < retries) {
         debugLog("SEMANTIC_CHECK channel closed; retrying after service worker wake", { attempt });
         await new Promise((resolve) => setTimeout(resolve, 400 + attempt * 300));
+        // The site was turned off meanwhile.
+        if (observersStopped && message.type === "SEMANTIC_CHECK") return null;
         continue;
       }
       throw error;
@@ -938,10 +940,11 @@ function scheduleRedditReportButtonPlacement(container, reportBtn, fallback) {
 
   const finish = (useFallback) => {
     if (!settle()) return;
-    if (useFallback && !reportBtn.isConnected) fallback();
+    if (useFallback && !observersStopped && !reportBtn.isConnected) fallback();
   };
 
   const tryPlace = () => {
+    if (observersStopped) settle();
     if (settled || !container.isConnected) return;
     if (placeRedditReportButton(container, reportBtn)) {
       finish(false);
@@ -2295,9 +2298,13 @@ function applySitesOff(sitesOff) {
   else turnSiteOn();
 }
 
+/** Goes up with every change and question, so a slow answer cannot undo a newer one. */
+let siteSettingVersion = 0;
+
 async function askWhichSitesAreOff() {
+  const version = ++siteSettingVersion;
   const response = await sendExtensionMessage({ type: "GET_SITES_OFF" });
-  if (response?.ok) applySitesOff(response.data);
+  if (response?.ok && version === siteSettingVersion) applySitesOff(response.data);
 }
 
 /** Uncovers everything and stops reading the page. */
@@ -2307,6 +2314,7 @@ function turnSiteOff() {
   clearTimeout(processVisibleDebounce);
   reportButtons.forEach((_, button) => button.remove());
   shutdownObservers();
+  document.querySelectorAll(`[${VISIBLE_ATTR}]`).forEach((el) => el.removeAttribute(VISIBLE_ATTR));
   visibleContainers.clear();
   observedContainers = new WeakSet();
 }
@@ -2319,7 +2327,9 @@ function turnSiteOn() {
 }
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName === "session" && changes.sitesOff?.newValue) applySitesOff(changes.sitesOff.newValue);
+  if (areaName !== "session" || !changes.sitesOff?.newValue) return;
+  siteSettingVersion += 1;
+  applySitesOff(changes.sitesOff.newValue);
 });
 
 chrome.storage.onChanged.addListener((changes, areaName) => {

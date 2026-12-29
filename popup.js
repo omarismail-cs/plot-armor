@@ -339,17 +339,25 @@ async function showSiteNote() {
     ["reddit", /(^|\.)reddit\.com$/],
     ["x", /(^|\.)(x|twitter)\.com$/],
     ["youtube", /^youtube\.com$/],
-  ].find(([, pattern]) => pattern.test(host))?.[0];
+  ].find(([, pattern]) => pattern.test(host))?.[0] || "other";
   const { disabledSites = [] } = await chrome.storage.sync.get(["disabledSites"]);
-  const isOn = siteId
-    ? !disabledSites.includes(siteId)
-    : await chrome.permissions.contains({ origins: ["http://*/*", "https://*/*"] });
+  const isOther = siteId === "other";
+  const isOn =
+    !disabledSites.includes(siteId) &&
+    (!isOther || (await chrome.permissions.contains({ origins: ["http://*/*", "https://*/*"] })));
   const button = document.getElementById("siteNoteBtn");
-  button.textContent = siteId ? "Turn on" : "Change";
+  button.textContent = isOther ? "Change" : "Turn on";
   button.onclick = async () => {
-    if (!siteId) return chrome.runtime.openOptionsPage();
-    await chrome.storage.sync.set({ disabledSites: disabledSites.filter((id) => id !== siteId) });
-    document.getElementById("siteNote").hidden = true;
+    if (isOther) return chrome.runtime.openOptionsPage();
+    try {
+      // Read again: another switch may have changed since the popup opened.
+      const { disabledSites = [] } = await chrome.storage.sync.get(["disabledSites"]);
+      await chrome.storage.sync.set({ disabledSites: disabledSites.filter((id) => id !== siteId) });
+      document.getElementById("siteNote").hidden = true;
+    } catch (error) {
+      console.error("Could not turn this site on", error);
+      button.textContent = "Try again";
+    }
   };
   document.getElementById("siteNote").hidden = isOn;
 }

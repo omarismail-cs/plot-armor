@@ -82,44 +82,51 @@ byId("clearBtn").addEventListener("click", async () => {
 
 // --- Where it works ---
 
-const siteSwitches = Object.fromEntries(["reddit", "x", "youtube"].map((id) => [id, byId(`site-${id}`)]));
-const otherSitesSwitch = byId("site-other");
-/** Chrome keeps this one: it is on when the user has allowed every site. */
+const siteSwitches = Object.fromEntries(["reddit", "x", "youtube", "other"].map((id) => [id, byId(`site-${id}`)]));
+/** "Other" also needs Chrome's permission. */
 const OTHER_SITES = { origins: ["http://*/*", "https://*/*"] };
 
 async function showSites() {
   const { disabledSites = [] } = await chrome.storage.sync.get(["disabledSites"]);
   Object.entries(siteSwitches).forEach(([id, input]) => (input.checked = !disabledSites.includes(id)));
-  otherSitesSwitch.checked = await chrome.permissions.contains(OTHER_SITES);
+  siteSwitches.other.checked &&= await chrome.permissions.contains(OTHER_SITES);
 }
 
-async function changeSites(change) {
-  try {
-    await change();
-  } catch (error) {
-    console.error("Error changing sites:", error);
-    showStatus(byId("sitesStatus"), "Couldn't change that. Please try again.", true);
-  }
-  // Also when the user says no to Chrome.
-  await showSites();
+let lastSiteChange = Promise.resolve();
+/** One at a time, so quick clicks cannot undo each other. */
+function changeSites(change) {
+  lastSiteChange = lastSiteChange.then(async () => {
+    try {
+      await change();
+    } catch (error) {
+      console.error("Error changing sites:", error);
+      showStatus(byId("sitesStatus"), "Couldn't change that. Please try again.", true);
+    }
+    // Also when the user says no to Chrome.
+    await showSites();
+  }).catch((error) => console.error("Error showing sites:", error));
 }
+const refreshSites = () => changeSites(() => {});
 
-Object.values(siteSwitches).forEach((input) => {
+Object.entries(siteSwitches).forEach(([siteId, input]) => {
   input.addEventListener("change", () => {
-    const disabledSites = Object.keys(siteSwitches).filter((id) => !siteSwitches[id].checked);
-    void changeSites(() => chrome.storage.sync.set({ disabledSites }));
+    const isOn = input.checked;
+    // Asked right away: Chrome only allows it straight after a click. It asks the user the first time.
+    const isAllowed = siteId !== "other" || !isOn || chrome.permissions.request(OTHER_SITES);
+    changeSites(async () => {
+      if (!(await isAllowed)) return;
+      const { disabledSites = [] } = await chrome.storage.sync.get(["disabledSites"]);
+      const others = disabledSites.filter((id) => id !== siteId);
+      await chrome.storage.sync.set({ disabledSites: isOn ? others : [...others, siteId] });
+    });
   });
-});
-otherSitesSwitch.addEventListener("change", () => {
-  const ask = otherSitesSwitch.checked ? "request" : "remove";
-  void changeSites(() => chrome.permissions[ask](OTHER_SITES));
 });
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName === "sync" && changes.disabledSites) void showSites();
+  if (areaName === "sync" && changes.disabledSites) refreshSites();
 });
-chrome.permissions.onAdded.addListener(showSites);
-chrome.permissions.onRemoved.addListener(showSites);
+chrome.permissions.onAdded.addListener(refreshSites);
+chrome.permissions.onRemoved.addListener(refreshSites);
 
 // --- Reports ---
 
@@ -328,6 +335,6 @@ byId("resetMetricsBtn").addEventListener("click", async () => {
 
 renderReports();
 loadSavedKeys();
-void showSites();
+refreshSites();
 chrome.storage.local.get(REPORT_KEYS).then(setReports);
 loadMetrics();

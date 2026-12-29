@@ -35,12 +35,13 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
   let badge = "";
   let onStorageChanged = () => {};
   let onMessage;
+  let startsOnUpdate = false;
   const session = {};
   const accessLevels = {};
   let sessionIsOpen = false;
   /** `otherSites.allowed` is what the user told Chrome, `scripts` what is registered, `tabs` what is open. */
   const { scripts = [], tabs = [], injected = [] } = otherSites;
-  let onPermissionsChanged = () => {};
+  const onPermission = {};
   const area = (store, name) => ({
     setAccessLevel: async ({ accessLevel }) => {
       if (name === "session") await wait(5);
@@ -98,8 +99,8 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
       storage: { local: area(local, "local"), sync: area(sync, "sync"), session: area(session, "session"), onChanged: { addListener: (fn) => (onStorageChanged = fn) } },
       permissions: {
         contains: async () => Boolean(otherSites.allowed),
-        onAdded: { addListener: (fn) => (onPermissionsChanged = fn) },
-        onRemoved: { addListener() {} },
+        onAdded: { addListener: (fn) => (onPermission.added = fn) },
+        onRemoved: { addListener: (fn) => (onPermission.removed = fn) },
       },
       scripting: {
         getRegisteredContentScripts: async () => [...scripts],
@@ -112,12 +113,17 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
         executeScript: async ({ target, files }) => {
           const tab = tabs.find(({ id }) => id === target.tabId);
           if (tab.refuses) throw new Error("Cannot access this page");
+          if (tab.hangs) return new Promise(() => {});
           if (files) injected.push(tab.id);
           return [{ result: Boolean(tab.isLoaded) }];
         },
       },
-      tabs: { query: async () => tabs },
-      runtime: { getManifest: () => JSON.parse(readSource("manifest.json")), onMessage: { addListener: (fn) => (onMessage = fn) }, onStartup: { addListener() {} }, getURL: (file) => EXTENSION_URL + file, getPlatformInfo: async () => ({}) },
+      tabs: {
+        // Chrome's patterns, as far as these tests need them.
+        query: async ({ url }) =>
+          tabs.filter((tab) => url.some((pattern) => /^https?:\/\/\*\/\*$/.test(pattern) || (tab.host && pattern.includes(tab.host)))),
+      },
+      runtime: { getManifest: () => JSON.parse(readSource("manifest.json")), onMessage: { addListener: (fn) => (onMessage = fn) }, onStartup: { addListener() {} }, onInstalled: { addListener: () => (startsOnUpdate = true) }, getURL: (file) => EXTENSION_URL + file, getPlatformInfo: async () => ({}) },
     },
   };
   vm.createContext(sandbox);
@@ -131,9 +137,10 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
     badge: () => badge,
     session,
     accessLevels,
+    startsOnUpdate: () => startsOnUpdate,
     changePermission: (allowed) => {
       otherSites.allowed = allowed;
-      onPermissionsChanged();
+      onPermission[allowed ? "added" : "removed"]();
     },
     /** From one of the extension's own pages, unless `url` says it comes from a website. */
     sendMessage: (message, url = `${EXTENSION_URL}popup.html`) =>
@@ -1234,7 +1241,7 @@ class FakeObserver {
 }
 
 /** A page with `count` visible posts. Checks stay unanswered until `answerAll` is called. */
-function loadPage(count, host = "news.example", sitesOff = []) {
+function loadPage(count, host = "news.example", sitesOff = [], { breakChannel = false } = {}) {
   const posts = Array.from({ length: count }, () => new FakeElement());
   const waiting = [];
   const longWaits = [];
@@ -1270,7 +1277,11 @@ function loadPage(count, host = "news.example", sitesOff = []) {
     chrome: {
       runtime: {
         sendMessage: async ({ type }) => {
-          if (type === "GET_SITES_OFF") return { ok: true, data: sitesOff };
+          if (type !== "GET_SITES_OFF" && breakChannel) {
+            checks += 1;
+            throw new Error("The message channel closed before a response was received");
+          }
+          if (type === "GET_SITES_OFF") return { ok: true, data: await sitesOff };
           checks += 1;
           return new Promise((resolve) => waiting.push(resolve));
         },
@@ -1324,6 +1335,7 @@ test("sites are told apart by their full name", () => {
 
 test("posts waiting in the queue are still checked after the list changes", async () => {
   const page = loadPage(12);
+  await wait(10);
   page.changeStorage("shieldsChangedSignal", "session");
   await page.answerAll();
   assert.equal(page.posts.filter(isChecked).length, 12);
@@ -1612,7 +1624,7 @@ test("a sent report leaves out the private parts of the page address", async () 
 // --- Choosing where it works ---
 
 test("other sites get the page script only while the user allows them", async () => {
-  const otherSites = { scripts: [], injected: [], tabs: [{ id: 1 }, { id: 2, isLoaded: true }, { id: 3, refuses: true }, { id: 4 }] };
+  const otherSites = { scripts: [], injected: [], tabs: [{ id: 1 }, { id: 2, isLoaded: true }, { id: 3, refuses: true }, { id: 4 }, { id: 5, host: "claude.ai" }, { id: 6, host: "reddit.com" }] };
   const bg = loadBackground({ openAi: async () => serverError, otherSites });
   await wait(20);
   assert.equal(otherSites.scripts.length, 0, "off until allowed");
@@ -1622,7 +1634,7 @@ test("other sites get the page script only while the user allows them", async ()
   bg.changePermission(true);
   await wait(40);
   assert.equal(otherSites.scripts.length, 1, "registered once, however often Chrome reports it");
-  assert.deepEqual([...otherSites.injected], [1, 4], "open pages start too, one that refuses does not stop the rest");
+  assert.deepEqual([...otherSites.injected], [1, 4], "open pages start too, but not AI chats or the main sites");
   assert.deepEqual([...bg.session.sitesOff], []);
   const { excludeMatches, js } = otherSites.scripts[0];
   assert.deepEqual([...js], ["content.js"]);
@@ -1634,6 +1646,14 @@ test("other sites get the page script only while the user allows them", async ()
   assert.equal(otherSites.scripts.length, 0);
   assert.deepEqual([...bg.session.sitesOff], ["other"]);
 
+  bg.changePermission(true);
+  bg.sync.disabledSites = ["other"];
+  bg.changeSync({ disabledSites: { newValue: ["other"] } });
+  await wait(20);
+  assert.equal(otherSites.scripts.length, 0, "turned off in settings, which keeps the permission");
+  assert.deepEqual([...bg.session.sitesOff], ["other"]);
+  bg.changePermission(false);
+
   bg.sync.disabledSites = ["x"];
   bg.changeSync({ disabledSites: { newValue: ["x"] } });
   await wait(20);
@@ -1643,9 +1663,40 @@ test("other sites get the page script only while the user allows them", async ()
 
 test("the page script for other sites is put back after an update of the extension", async () => {
   const otherSites = { allowed: true, scripts: [] };
-  loadBackground({ openAi: async () => serverError, otherSites });
+  const bg = loadBackground({ openAi: async () => serverError, otherSites });
   await wait(20);
   assert.equal(otherSites.scripts.length, 1);
+  assert.equal(bg.startsOnUpdate(), true, "without this Chrome would not start the worker after an update");
+});
+
+test("a frozen tab does not hold up the site switches", async () => {
+  const otherSites = { allowed: true, tabs: [{ id: 1, hangs: true }] };
+  const bg = loadBackground({ openAi: async () => serverError, otherSites });
+  await wait(20);
+  bg.sync.disabledSites = ["x"];
+  bg.changeSync({ disabledSites: { newValue: ["x"] } });
+  await wait(20);
+  assert.deepEqual([...bg.session.sitesOff], ["x"]);
+});
+
+test("an old answer about the sites does not undo a newer change", async () => {
+  for (const [older, newer] of [[[], ["x"]], [["x"], []]]) {
+    let answer;
+    const page = loadPage(0, "x.com", new Promise((resolve) => (answer = resolve)));
+    page.changeStorage("sitesOff", "session", { newValue: newer });
+    answer(older);
+    await wait(10);
+    assert.equal(page.isOff(), newer.includes("x"));
+  }
+});
+
+test("a check that failed is not sent again once the site is off", async () => {
+  const page = loadPage(1, "x.com", [], { breakChannel: true });
+  await wait(10);
+  page.changeStorage("sitesOff", "session", { newValue: ["x"] });
+  await wait(500);
+  assert.equal(page.checkCount(), 1);
+  assert.equal("data-plot-armor-visible" in page.posts[0].attributes, false, "nothing is left on the posts");
 });
 
 test("a site that is off is not read, and its switch works on open pages", async () => {

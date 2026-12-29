@@ -2900,9 +2900,12 @@ healthUpdate = chrome.storage.local
   .catch(() => {});
 // Starts this worker with the browser, so the line above runs.
 chrome.runtime.onStartup.addListener(() => {});
+// The same after an update, which removes the script for other sites.
+chrome.runtime.onInstalled.addListener(() => {});
 
 // --- Sites other than Reddit, X and YouTube ---
-// Off until the user allows them. Chrome's own permission is the setting, so it cannot get out of step.
+// Off until the user allows them. The permission is never given back: Chrome would take the access to
+// Wikipedia and the rest of `host_permissions` with it, until the browser restarts.
 const OTHER_SITES_SCRIPT_ID = "other-sites";
 const OTHER_SITES = { origins: ["http://*/*", "https://*/*"] };
 /** AI chats, where the page script never loads. content.js lists more places it leaves alone. */
@@ -2917,28 +2920,36 @@ async function startInTab(tabId) {
   if (!isLoaded) await chrome.scripting.executeScript({ target, files: ["content.js"] });
 }
 
-/** Reddit, X and YouTube are on unless the user turned them off, "other" is off unless Chrome allows it. */
+/** Every site is on unless the user turned it off, but "other" also needs Chrome's permission. */
 async function getSitesOff() {
   const { disabledSites = [] } = await chrome.storage.sync.get(["disabledSites"]);
-  return (await chrome.permissions.contains(OTHER_SITES)) ? disabledSites : [...disabledSites, "other"];
+  if (disabledSites.includes("other") || (await chrome.permissions.contains(OTHER_SITES))) return disabledSites;
+  return [...disabledSites, "other"];
+}
+
+/** Pages that are already open. Some, like the Chrome Web Store, refuse, and a frozen one never answers. */
+async function startInOpenTabs(excludeMatches) {
+  const [tabs, excluded] = await Promise.all([OTHER_SITES.origins, excludeMatches].map((url) => chrome.tabs.query({ url })));
+  const excludedIds = new Set(excluded.map((tab) => tab.id));
+  tabs.filter((tab) => !excludedIds.has(tab.id)).forEach((tab) => startInTab(tab.id).catch(() => {}));
 }
 
 async function syncSites() {
   const ids = [OTHER_SITES_SCRIPT_ID];
-  const isOn = await chrome.permissions.contains(OTHER_SITES);
+  const sitesOff = await getSitesOff();
+  const isOn = !sitesOff.includes("other");
   const isRegistered = (await chrome.scripting.getRegisteredContentScripts({ ids })).length > 0;
   if (!isOn && isRegistered) await chrome.scripting.unregisterContentScripts({ ids });
   if (isOn && !isRegistered) {
     const [builtIn] = chrome.runtime.getManifest().content_scripts;
+    const excludeMatches = [...builtIn.matches, ...NEVER_ON];
     await chrome.scripting.registerContentScripts([
-      { id: OTHER_SITES_SCRIPT_ID, matches: OTHER_SITES.origins, excludeMatches: [...builtIn.matches, ...NEVER_ON], js: builtIn.js },
+      { id: OTHER_SITES_SCRIPT_ID, matches: OTHER_SITES.origins, excludeMatches, js: builtIn.js },
     ]);
-    // Pages that are already open. Some, like the Chrome Web Store, refuse.
-    const tabs = await chrome.tabs.query({ url: OTHER_SITES.origins });
-    await Promise.allSettled(tabs.map((tab) => startInTab(tab.id)));
+    await startInOpenTabs(excludeMatches);
   }
   await signalsReady;
-  await chrome.storage.session.set({ sitesOff: await getSitesOff() });
+  await chrome.storage.session.set({ sitesOff });
 }
 
 let sitesUpdate = Promise.resolve();
