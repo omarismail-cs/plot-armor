@@ -373,14 +373,14 @@ const REPORT_BUTTON_CSS = `
     pointer-events: none;
     transition: background-size var(--pa-open);
   }
-  .plot-armor-report-btn:is(:hover, .is-pointed, :focus-visible) {
+  .plot-armor-report-btn:is(:hover, .is-pointed, :focus-visible, .reporting) {
     --pa-icon: #ffc857;
     color: #f3e7d6;
     background-color: var(--pa-tape);
     box-shadow: var(--pa-tape-edge);
   }
-  .plot-armor-report-btn:is(:hover, .is-pointed, :focus-visible):not(.plot-armor-report-btn--tip)::before,
-  .plot-armor-report-btn--tip:is(:hover, .is-pointed, :focus-visible, .reported) .plot-armor-report-btn-text::before {
+  .plot-armor-report-btn:is(:hover, .is-pointed, :focus-visible, .reporting):not(.plot-armor-report-btn--tip)::before,
+  .plot-armor-report-btn--tip:is(:hover, .is-pointed, :focus-visible, .reporting, .reported) .plot-armor-report-btn-text::before {
     background-size: 100% 3px;
   }
   .plot-armor-report-btn:active,
@@ -406,11 +406,11 @@ const REPORT_BUTTON_CSS = `
   }
 
   /* Only the icon until it is pointed at. */
-  .plot-armor-report-btn--icon:not(:hover, .is-pointed, :focus-visible, .reported) {
+  .plot-armor-report-btn--icon:not(:hover, .is-pointed, :focus-visible, .reporting, .reported) {
     padding: 0 4px;
     gap: 0;
   }
-  .plot-armor-report-btn--icon:not(:hover, .is-pointed, :focus-visible, .reported) .plot-armor-report-btn-text {
+  .plot-armor-report-btn--icon:not(:hover, .is-pointed, :focus-visible, .reporting, .reported) .plot-armor-report-btn-text {
     grid-template-columns: 0fr;
     opacity: 0;
   }
@@ -422,7 +422,7 @@ const REPORT_BUTTON_CSS = `
     margin: 0;
     z-index: 5;
   }
-  .plot-armor-report-btn--float:not(:hover, .is-pointed, :focus-visible) {
+  .plot-armor-report-btn--float:not(:hover, .is-pointed, :focus-visible, .reporting) {
     background-color: var(--pa-bg);
   }
 
@@ -445,9 +445,13 @@ const REPORT_BUTTON_CSS = `
     pointer-events: none;
     transition: opacity 0.18s ease, transform var(--pa-open);
   }
-  .plot-armor-report-btn--tip:not(:hover, .is-pointed, :focus-visible, .reported) .plot-armor-report-btn-text {
+  .plot-armor-report-btn--tip:not(:hover, .is-pointed, :focus-visible, .reporting, .reported) .plot-armor-report-btn-text {
     opacity: 0;
     transform: translateY(4px);
+  }
+  /* "Undo" is in the bubble, so a click on the words has to count. */
+  .plot-armor-report-btn--tip.reported .plot-armor-report-btn-text {
+    pointer-events: auto;
   }
 
   /* The size of Reddit's own icons in a comment's row. */
@@ -467,7 +471,8 @@ const REPORT_BUTTON_CSS = `
     .plot-armor-report-btn,
     .plot-armor-report-btn::before,
     .plot-armor-report-btn-text,
-    .plot-armor-report-btn-text::before {
+    .plot-armor-report-btn--tip .plot-armor-report-btn-text,
+    .plot-armor-report-btn--tip .plot-armor-report-btn-text::before {
       animation: none;
       transition: none;
     }
@@ -861,8 +866,14 @@ function placeInRedditCommentRow(row, reportBtn) {
   reportBtn.slot = "overflow";
   reportBtn.classList.add("plot-armor-report-btn--comment");
   row.appendChild(reportBtn);
-  const room = row.getBoundingClientRect().right - reportBtn.getBoundingClientRect().left;
-  if (room < REDDIT_COMMENT_LABEL_WIDTH) reportBtn.classList.add("plot-armor-report-btn--tip");
+  const rowRect = row.getBoundingClientRect();
+  const rect = reportBtn.getBoundingClientRect();
+  // The smaller side is the free one, whichever way the page reads.
+  const room = Math.min(rowRect.right - rect.left, rect.right - rowRect.left);
+  if (room < REDDIT_COMMENT_LABEL_WIDTH) {
+    reportBtn.classList.remove("plot-armor-report-btn--icon");
+    reportBtn.classList.add("plot-armor-report-btn--tip");
+  }
 }
 
 function placeRedditReportButton(container, reportBtn) {
@@ -877,13 +888,13 @@ function placeRedditReportButton(container, reportBtn) {
 
   actionBar.querySelectorAll(".plot-armor-report-btn").forEach((btn) => btn.remove());
 
+  const root = actionBar.getRootNode();
+  if (root instanceof ShadowRoot) ensurePlotArmorStylesInRoot(root);
+
   if (commentRow?.shadowRoot.querySelector('slot[name="overflow"]')) {
     placeInRedditCommentRow(commentRow, reportBtn);
     return true;
   }
-
-  const root = actionBar.getRootNode();
-  if (root instanceof ShadowRoot) ensurePlotArmorStylesInRoot(root);
 
   const shareHost = findRedditShareHost(actionBar);
   if (shareHost instanceof Element) {
