@@ -40,7 +40,7 @@ Reload the unpacked extension. Reports marked `sent: true` in `chrome.storage.lo
 
 Supabase pauses free projects that are not used for a while. Nothing is lost: reports wait in the browser. Click **Resume project** in the dashboard and they are sent the next time the extension runs. **This was a spoiler** reports land in the same table, with `raw->>'kind' = 'missed-spoiler'`.
 
-`manifest.json` already allows `https://*.supabase.co/*`.
+`manifest.json` needs no permission for this: the function accepts requests from any address (`corsHeaders`) and checks the key.
 
 ## 4. View reports
 

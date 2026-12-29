@@ -85,8 +85,9 @@ The content script runs inside websites, so the background worker does not trust
 ## Where it works
 
 - `manifest.json` loads `content.js` on Reddit, X and YouTube only. Turning one off in settings saves its id in `disabledSites` (`chrome.storage.sync`).
-- **Other sites** also needs Chrome's optional permission for all sites, asked for the first time it is turned on. Turning it off saves `other` in `disabledSites` and keeps the permission: `chrome.permissions.remove` would also drop `host_permissions` such as Wikipedia until Chrome restarts. While it is on, `syncSites` registers the same `content.js` everywhere else and starts it in open tabs. It also runs when the service worker starts, as it does after an update (`onInstalled`), because Chrome forgets registered scripts then.
+- **Other sites** also needs Chrome's optional permission for all https sites, asked for the first time it is turned on. Turning it off saves `other` in `disabledSites` and keeps the permission: `chrome.permissions.remove` would also drop `host_permissions` such as Wikipedia until Chrome restarts. While it is on, `syncSites` registers the same `content.js` everywhere else and starts it in open tabs. It also runs when the service worker starts, as it does after an update (`onInstalled`), because Chrome forgets registered scripts then.
 - A page asks `GET_SITES_OFF` before it reads anything. Later changes arrive as `sitesOff` in `chrome.storage.session`, so open pages uncover their posts and stop, or start, without a reload.
+- `host_permissions` lists only what is needed. Posters load as plain images and the report server answers any address, so neither is in it.
 - `activeTab` lets the popup see which site it was opened over, to say “Off on this site”. `scripting` is for other sites.
 
 ## Popup / storage model
@@ -128,6 +129,7 @@ chrome.storage.local.set({ showContexts: {} });
 
 - `refreshOldStory` looks at one title at a time while you browse: every 7 days, a day after the next episode or release, or every 90 days once it ended or came out more than 30 days ago. TMDB and Wikipedia are free; the AI is asked only when their text changed (`storyChecks`: `source`, `texts`, `nextAt`, `failedSource`, `failures`).
 - The old graph stays when Wikipedia does not answer, returns fewer texts than last time, or the rebuild fails. The same news is paid for at most 3 times.
+- `Api-User-Agent` tells Wikipedia which app is asking. The link in it should always open a page people can see.
 - Wikipedia refuses after a few quick requests (429). `askWikipedia` sends one at a time and waits as long as it is told to, up to 60 s. A refusal is not treated as a missing page, and pauses the checks of every title for an hour.
 - Plots come from the season's own page, then from its part of the show's main page, then from a search. Only the first 5 seasons are learned.
 

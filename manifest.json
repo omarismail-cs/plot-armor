@@ -7,11 +7,9 @@
   "host_permissions": [
     "https://api.openai.com/*",
     "https://api.themoviedb.org/*",
-    "https://image.tmdb.org/*",
-    "https://en.wikipedia.org/*",
-    "https://*.supabase.co/*"
+    "https://en.wikipedia.org/*"
   ],
-  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "optional_host_permissions": ["https://*/*"],
   "action": {
     "default_title": "Plot Armor",
     "default_popup": "popup.html",

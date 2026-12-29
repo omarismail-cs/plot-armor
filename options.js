@@ -96,7 +96,7 @@ byId("clearBtn").addEventListener("click", async () => {
 
 const siteSwitches = Object.fromEntries(["reddit", "x", "youtube", "other"].map((id) => [id, byId(`site-${id}`)]));
 /** "Other" also needs Chrome's permission. */
-const OTHER_SITES = { origins: ["http://*/*", "https://*/*"] };
+const OTHER_SITES = { origins: ["https://*/*"] };
 
 async function showSites() {
   const { disabledSites = [] } = await chrome.storage.sync.get(["disabledSites"]);

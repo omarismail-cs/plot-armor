@@ -107,7 +107,10 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
       }
       if (url === `${EXTENSION_URL}.env`) return { ok: Boolean(env), text: async () => env };
       if (url === "https://reports.example/") return reports(JSON.parse(init.body).report, init);
-      if (String(url).includes("wikipedia.org")) return answerAsWikipedia(new URL(url).searchParams, wiki);
+      if (String(url).includes("wikipedia.org")) {
+        assert.match(init.headers["Api-User-Agent"], /^PlotArmor\/\d/, "says who is asking");
+        return answerAsWikipedia(new URL(url).searchParams, wiki);
+      }
       if (details.searchAnswers && String(url).includes("/search/multi")) {
         const answer = details.searchAnswers.shift();
         if (answer) return answer;

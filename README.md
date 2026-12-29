@@ -9,7 +9,7 @@
 
 A Chrome extension that blurs spoilers as you browse,<br />including posts that never name the show.
 
-<sub>Manifest V3 &nbsp;·&nbsp; vanilla JavaScript &nbsp;·&nbsp; OpenAI API &nbsp;·&nbsp; TMDB API</sub>
+<sub>Manifest V3 &nbsp;·&nbsp; vanilla JavaScript &nbsp;·&nbsp; TMDB API</sub>
 
 [Demo](#demo) &nbsp;·&nbsp; [How it works](#how-it-works) &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Usage](#usage) &nbsp;·&nbsp; [Developer guide](docs/DEVELOPER.md)
 
@@ -132,9 +132,9 @@ The first runs the fixture suite against the detection engine, the second checks
 
 When local rules can't decide, a snippet of the page text is sent to OpenAI for classification. API keys are stored in your browser and sent only to the API they belong to. Reports are saved in your browser, and copied to a report server only if you configure one in `.env`. That copy leaves out the part of the page address that can hold private details. Websites cannot read your keys, reports or title list from the extension.
 
-Plot Armor works on Reddit, X and YouTube, and each has its own switch in settings. Other sites are off until you turn them on there and Chrome asks you to allow it. A site that is off is not read at all.
+Plot Armor works on Reddit, X and YouTube, and each has its own switch in settings. Other sites are off until you turn them on there and Chrome asks you to allow it, and only secure (https) pages are covered. A site that is off is not read at all.
 
 <div align="center">
   <br />
-  <sub>Title data and posters come from <a href="https://www.themoviedb.org/">TMDB</a>. This product uses the TMDB API but is not endorsed or certified by TMDB.</sub>
+  <sub>Title data and posters come from <a href="https://www.themoviedb.org/">TMDB</a>. This product uses the TMDB API but is not endorsed or certified by TMDB. Plot Armor is an independent project, not affiliated with or endorsed by OpenAI.</sub>
 </div>

@@ -308,9 +308,11 @@ async function showSiteNote() {
   const isOther = siteId === "other";
   const isOn =
     !disabledSites.includes(siteId) &&
-    (!isOther || (await chrome.permissions.contains({ origins: ["http://*/*", "https://*/*"] })));
+    (!isOther || (await chrome.permissions.contains({ origins: [`${url.origin}/*`] })));
   const button = document.getElementById("siteNoteBtn");
   button.textContent = isOther ? "Change" : "Turn on";
+  // Other sites are read over https only, so there is nothing to turn on here.
+  button.hidden = isOther && url.protocol === "http:";
   button.onclick = async () => {
     if (isOther) return chrome.runtime.openOptionsPage();
     try {

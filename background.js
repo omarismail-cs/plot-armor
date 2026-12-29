@@ -1350,6 +1350,9 @@ function wikiShortName(showName) {
     .trim();
 }
 
+/** Wikipedia asks apps to say who they are. A browser does not let them change `User-Agent` itself. */
+const WIKIPEDIA_USER_AGENT = `PlotArmor/${chrome.runtime.getManifest?.()?.version || "0"} (https://github.com/omarismail-cs/plot-armor)`;
+
 /** Wikipedia allows few requests a minute, so they go one at a time. */
 let lastWikipediaRequest = Promise.resolve();
 
@@ -1358,7 +1361,7 @@ function askWikipedia(params) {
   const url = `https://en.wikipedia.org/w/api.php?${new URLSearchParams({ format: "json", formatversion: 2, origin: "*", ...params })}`;
   const request = lastWikipediaRequest.then(async () => {
     for (let triesLeft = WIKIPEDIA_RETRIES; ; triesLeft -= 1) {
-      const response = await fetchWithTimeout(url);
+      const response = await fetchWithTimeout(url, { headers: { "Api-User-Agent": WIKIPEDIA_USER_AGENT } });
       if (response.ok) {
         const data = await response.json();
         if (data.error) throw new Error(`Wikipedia answered ${data.error.code}`);
@@ -3090,7 +3093,7 @@ chrome.runtime.onInstalled.addListener(() => {});
 // Off until the user allows them. The permission is never given back: Chrome would take the access to
 // Wikipedia and the rest of `host_permissions` with it, until the browser restarts.
 const OTHER_SITES_SCRIPT_ID = "other-sites";
-const OTHER_SITES = { origins: ["http://*/*", "https://*/*"] };
+const OTHER_SITES = { origins: ["https://*/*"] };
 /** AI chats, where the page script never loads. content.js lists more places it leaves alone. */
 const NEVER_ON = ["*://*.chatgpt.com/*", "*://chat.openai.com/*", "*://*.claude.ai/*"];
 
