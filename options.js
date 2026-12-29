@@ -220,29 +220,38 @@ function buildReportItem(report) {
   return item;
 }
 
-function renderReports() {
+/** `withList: false` leaves the shown list and an open question alone. */
+function renderReports({ withList = true } = {}) {
+  const focused = document.activeElement;
   REPORT_KEYS.forEach((key) => {
     tabButtons[key].textContent = `${REPORT_LISTS[key].tab} (${reports[key].length})`;
     tabButtons[key].setAttribute("aria-pressed", String(key === shownList));
   });
   const shown = reports[shownList];
-  // The focused button is about to go away.
-  const losesFocus = ["clearReportsConfirm", "reportsList"].some((id) => byId(id).contains(document.activeElement));
   byId("exportReportsBtn").disabled = REPORT_KEYS.every((key) => !reports[key].length);
   byId("clearReportsBtn").disabled = !shown.length;
-  byId("clearReportsConfirm").hidden = true;
-  byId("reportsEmpty").hidden = shown.length > 0;
-  byId("reportsEmptyTitle").textContent = REPORT_LISTS[shownList].emptyTitle;
-  byId("reportsEmptyHint").textContent = REPORT_LISTS[shownList].emptyHint;
-  byId("reportsList").replaceChildren(...[...shown].reverse().map(buildReportItem));
-  if (losesFocus) tabButtons[shownList].focus({ preventScroll: true });
+  if (withList) {
+    byId("clearReportsConfirm").hidden = true;
+    byId("reportsEmpty").hidden = shown.length > 0;
+    byId("reportsEmptyTitle").textContent = REPORT_LISTS[shownList].emptyTitle;
+    byId("reportsEmptyHint").textContent = REPORT_LISTS[shownList].emptyHint;
+    byId("reportsList").replaceChildren(...[...shown].reverse().map(buildReportItem));
+  }
+  // The focused button went away or was turned off.
+  if (!focused.isConnected || focused.disabled || focused.closest("[hidden]")) {
+    tabButtons[shownList].focus({ preventScroll: true });
+  }
 }
 
+/** Without `sent`, which background.js changes and the page does not show. */
+const describeReports = (list) => JSON.stringify(list.map((report) => ({ ...report, sent: undefined })));
+
 function setReports(values) {
+  const before = describeReports(reports[shownList]);
   REPORT_KEYS.forEach((key) => {
     if (key in values) reports[key] = Array.isArray(values[key]) ? values[key] : [];
   });
-  renderReports();
+  renderReports({ withList: describeReports(reports[shownList]) !== before });
 }
 
 REPORT_KEYS.forEach((key) => {
