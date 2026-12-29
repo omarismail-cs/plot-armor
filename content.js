@@ -17,6 +17,21 @@ const EXCLUDE_SELECTOR =
 const REDDIT_COMMENT_SELECTOR =
   "shreddit-comment, [data-testid='comment'], [data-test-id='comment'], article[thingid^='t1_'], div[id^='comment-thing-']";
 
+const YOUTUBE_COMMENT_SELECTOR = "ytd-comment-view-model";
+/** Video tiles: home, search, channel pages, the "up next" column, playlists and Shorts. */
+const YOUTUBE_CARD_SELECTOR = [
+  "yt-lockup-view-model",
+  "ytm-shorts-lockup-view-model",
+  "ytd-video-renderer",
+  "ytd-compact-video-renderer",
+  "ytd-grid-video-renderer",
+  "ytd-playlist-video-renderer",
+  "ytd-playlist-panel-video-renderer",
+  "ytd-reel-item-renderer",
+].join(", ");
+const YOUTUBE_WATCH_TITLE_SELECTOR = "ytd-watch-metadata div#title:has(> h1)";
+const YOUTUBE_WATCH_DESCRIPTION_SELECTOR = "ytd-watch-metadata #bottom-row > #description";
+
 /** App / tool surfaces — not “scroll other people’s posts”. */
 const PLOT_ARMOR_EXCLUDED_HOST_SUFFIXES = [
   "chatgpt.com",
@@ -51,17 +66,22 @@ function collapseWhitespace(value) {
   return String(value || "").replace(/\s+/g, " ").trim();
 }
 
+/** Whole-name match: "netflix.com" and "fedex.com" also end in "x.com". */
 function isXHost() {
-  const host = location.hostname.toLowerCase();
-  return host.includes("twitter.com") || host.includes("x.com");
+  return hostMatchesSuffix(location.hostname, "twitter.com") || hostMatchesSuffix(location.hostname, "x.com");
 }
 
 function isRedditHost() {
-  return location.hostname.toLowerCase().includes("reddit.com");
+  return hostMatchesSuffix(location.hostname, "reddit.com");
 }
 
 function isWikipediaHost() {
-  return location.hostname.toLowerCase().includes("wikipedia.org");
+  return hostMatchesSuffix(location.hostname, "wikipedia.org");
+}
+
+/** The main site only: Studio, Music and the mobile site are built differently. */
+function isYouTubeHost() {
+  return /^(www\.)?youtube\.com$/i.test(location.hostname);
 }
 
 function hostMatchesSuffix(hostname, suffix) {
@@ -83,7 +103,7 @@ function isPlotArmorExcludedPath() {
 
 /** First-class feed targets (custom selectors). */
 function isPlotArmorSupportedHost() {
-  return isRedditHost() || isXHost() || isWikipediaHost();
+  return isRedditHost() || isXHost() || isWikipediaHost() || isYouTubeHost();
 }
 
 /** Chat / compose UIs: big contenteditable or textarea in view — not spoiler feeds. */
@@ -124,7 +144,8 @@ function isLikelyReadOnlyContentPage() {
  */
 function shouldActivatePlotArmor() {
   if (isPlotArmorExcludedHost()) return false;
-  if (isPlotArmorExcludedPath()) return false;
+  // On YouTube, /c/ is a channel page, not a chat.
+  if (isPlotArmorExcludedPath() && !isYouTubeHost()) return false;
   if (isPlotArmorSupportedHost()) return true;
   if (isPrimaryChatOrComposerUi()) return false;
   return isLikelyReadOnlyContentPage();
@@ -183,8 +204,12 @@ let processVisibleDebounce = null;
 const observedContainers = new WeakSet();
 const visibleContainers = new Set();
 const queuedContainers = new WeakSet();
-/** Survives Reddit re-hydrating shreddit nodes after a reveal click (thing id / permalink). */
-const redditUserRevealedKeys = new Set();
+/** Survives Reddit re-hydrating shreddit nodes after a reveal click, and YouTube reusing nodes. */
+const userRevealedKeys = new Set();
+/** The last answer for each post, kept so a "this was a spoiler" report can say what went wrong. */
+const lastVerdicts = new WeakMap();
+/** YouTube only: the text each node was checked with, to notice when YouTube puts a new video in it. */
+const youtubeCheckedText = new WeakMap();
 const plotArmorRevealNodes = new WeakMap();
 const evaluationGeneration = new WeakMap();
 const pendingRedditReportSessions = new WeakMap();
@@ -208,7 +233,7 @@ function cleanupObservedContainer(container) {
   visibleContainers.delete(container);
   cancelPendingEvaluation(container);
   container.removeAttribute(VISIBLE_ATTR);
-  if (revealed) {
+  if (revealed && !isYouTubeHost()) {
     container.setAttribute(PROCESSED_ATTR, "1");
     container.setAttribute(USER_REVEALED_ATTR, "1");
   } else {
@@ -243,6 +268,14 @@ function getCandidateSelector() {
   if (isXHost()) {
     return 'article[data-testid="tweet"], [data-testid="cellInnerDiv"] article';
   }
+  if (isYouTubeHost()) {
+    return [
+      YOUTUBE_COMMENT_SELECTOR,
+      YOUTUBE_CARD_SELECTOR,
+      YOUTUBE_WATCH_TITLE_SELECTOR,
+      YOUTUBE_WATCH_DESCRIPTION_SELECTOR,
+    ].join(", ");
+  }
   if (isWikipediaHost()) {
     return [
       "[id='mw-content-text'] .mw-parser-output > p",
@@ -254,6 +287,111 @@ function getCandidateSelector() {
   // Generic news/blog: article cards only — never `main p` (breaks app UIs).
   return "article, [role='article']";
 }
+
+/**
+ * The report buttons. Shared by the page and Reddit's shadow roots. Labels are drawn with
+ * CSS from data-label, so they never become part of the post text that gets checked.
+ */
+const REPORT_BUTTON_CSS = `
+  .plot-armor-report-btn {
+    all: initial;
+    --pa-fg: #5c6670;
+    --pa-strong: #14171a;
+    --pa-hover: rgba(20, 23, 26, 0.08);
+    --pa-icon: #c9670f;
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    height: 24px;
+    max-width: 100%;
+    margin: 0 4px;
+    padding: 0 8px;
+    gap: 5px;
+    border-radius: 7px;
+    color: var(--pa-fg);
+    font: 500 12px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+    text-transform: lowercase;
+    white-space: nowrap;
+    vertical-align: middle;
+    cursor: pointer;
+    pointer-events: auto;
+    user-select: none;
+    animation: plot-armor-fade-in 0.15s ease;
+    transition: color 0.12s ease, background-color 0.12s ease, opacity 0.2s ease;
+  }
+  .plot-armor-report-btn[data-pa-theme="dark"] {
+    --pa-fg: #9aa0a6;
+    --pa-strong: #f1f1f1;
+    --pa-hover: rgba(255, 255, 255, 0.12);
+    --pa-icon: #ff9e3d;
+  }
+  .plot-armor-report-btn svg {
+    display: block;
+    flex: none;
+    width: 15px;
+    height: 15px;
+    color: var(--pa-icon);
+  }
+  .plot-armor-report-btn-text::after {
+    content: attr(data-label);
+  }
+  .plot-armor-report-btn:hover,
+  .plot-armor-report-btn:focus-visible,
+  .plot-armor-report-btn.reported {
+    color: var(--pa-strong);
+  }
+  .plot-armor-report-btn:hover {
+    background-color: var(--pa-hover);
+  }
+  .plot-armor-report-btn:focus-visible {
+    outline: 2px solid #f08c2e;
+    outline-offset: 1px;
+  }
+  .plot-armor-report-btn.reported svg {
+    fill: currentColor;
+  }
+  .plot-armor-report-btn.reported-error svg {
+    color: #ef4f6b;
+  }
+  .plot-armor-report-btn.reporting {
+    opacity: 0.6;
+    pointer-events: none;
+  }
+  .plot-armor-report-btn.report-fade-out {
+    opacity: 0;
+  }
+
+  /* Only the icon until it is pointed at. */
+  .plot-armor-report-btn--icon:not(:hover, :focus-visible, .reported) {
+    padding: 0 4px;
+  }
+  .plot-armor-report-btn--icon:not(:hover, :focus-visible, .reported) .plot-armor-report-btn-text {
+    display: none;
+  }
+
+  /* Out of the layout, so showing it moves nothing. Grows to the left. */
+  .plot-armor-report-btn--float {
+    position: absolute;
+    right: 0;
+    margin: 0;
+    z-index: 5;
+    background-color: var(--pa-bg);
+  }
+  .plot-armor-report-btn--float:hover {
+    background: linear-gradient(var(--pa-hover), var(--pa-hover)), var(--pa-bg);
+  }
+
+  @keyframes plot-armor-fade-in {
+    from { opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .plot-armor-report-btn {
+      animation: none;
+      transition: none;
+    }
+  }
+`;
 
 function injectStyles() {
   if (document.getElementById("plot-armor-semantic-style")) return;
@@ -277,14 +415,31 @@ function injectStyles() {
       z-index: 2147483645;
       pointer-events: none;
       border-radius: inherit;
-      background: rgba(16, 12, 10, 0.58);
-      backdrop-filter: blur(14px) saturate(0.75) sepia(0.12);
-      -webkit-backdrop-filter: blur(14px) saturate(0.75) sepia(0.12);
+      background: rgba(127, 127, 127, 0.1);
+      backdrop-filter: blur(16px) saturate(0.8);
+      -webkit-backdrop-filter: blur(16px) saturate(0.8);
+    }
+
+    /* YouTube reuses its nodes, so they are blurred where they are instead of being wrapped. */
+    .plot-armor-in-place {
+      min-height: 34px;
+      overflow: clip !important;
+    }
+
+    /* Video tiles: thumbnails need more than text does. */
+    :is(${YOUTUBE_CARD_SELECTOR}).plot-armor-in-place {
+      --pa-blur: 20px;
+    }
+
+    .plot-armor-in-place > :not(.plot-armor-intercept, .${OVERLAY_CLASS}) {
+      filter: blur(var(--pa-blur, 10px)) saturate(0.8) !important;
+      pointer-events: none !important;
+      user-select: none !important;
     }
 
     .plot-armor-blur-wrapper {
-      filter: blur(7px) saturate(0.82) sepia(0.08);
-      opacity: 0.88;
+      filter: blur(8px) saturate(0.8);
+      opacity: 0.85;
       pointer-events: auto;
       user-select: none;
       cursor: pointer;
@@ -301,295 +456,81 @@ function injectStyles() {
     }
 
     .${OVERLAY_CLASS} {
+      all: initial;
       position: absolute;
+      top: min(50%, 180px);
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 2147483647;
+      box-sizing: border-box;
       display: inline-flex;
       align-items: center;
-      justify-content: center;
       gap: 8px;
-      padding: 8px 14px 7px;
-      width: max-content;
-      max-width: 460px;
+      height: 32px;
+      max-width: calc(100% - 8px);
+      padding: 3px 12px 0;
       overflow: hidden;
-      color: #f3e7d6;
-      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-      font-size: 12px;
-      font-weight: 500;
-      letter-spacing: -0.01em;
-      line-height: 1.4;
-      white-space: nowrap;
-      text-transform: lowercase;
-      background: rgba(16, 12, 10, 0.94);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-      border: 1px solid #2c231d;
       border-radius: 8px;
-      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
-      z-index: 2147483647;
+      background: rgba(16, 12, 10, 0.95);
+      box-shadow: inset 0 0 0 1px rgba(255, 220, 180, 0.16);
+      color: #f3e7d6;
+      font: 500 12px/1 ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+      letter-spacing: -0.01em;
+      text-transform: lowercase;
+      white-space: nowrap;
       cursor: pointer;
+      pointer-events: auto;
       user-select: none;
-      transform: translate(-50%, -50%);
-      transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+      transition: background-color 0.12s ease;
     }
 
+    /* The tape stripe from the popup. */
     .${OVERLAY_CLASS}::before {
       content: "";
       position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
+      inset: 0 0 auto;
       height: 3px;
-      background: linear-gradient(
-        90deg,
-        #ffc857 0%,
-        #ff9e3d 25%,
-        #ff7a4d 50%,
-        #ff5e7e 75%,
-        #d94f6c 100%
-      );
-      opacity: 0.85;
+      background: linear-gradient(90deg, #ffc857 20%, #ff9e3d 0 40%, #ff7a4d 0 60%, #ff5e7e 0 80%, #d94f6c 0);
     }
 
-    .${OVERLAY_CLASS}:hover {
-      background: rgba(28, 23, 20, 0.96);
-      border-color: rgba(255, 158, 61, 0.45);
-      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 158, 61, 0.12);
+    .${OVERLAY_CLASS}:hover,
+    .${BLUR_CLASS}:hover > .${OVERLAY_CLASS} {
+      background: rgb(36, 28, 23);
     }
 
-    .plot-armor-overlay-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 999px;
-      background: #ff9e3d;
-      box-shadow: 0 0 8px rgba(255, 158, 61, 0.65);
-      flex-shrink: 0;
+    .${OVERLAY_CLASS}:focus-visible {
+      outline: 2px solid #f08c2e;
+      outline-offset: 2px;
+    }
+
+    .${OVERLAY_CLASS} svg {
+      display: block;
+      flex: none;
+      width: 14px;
+      height: 14px;
+      color: #ff9e3d;
     }
 
     .plot-armor-overlay-text {
-      color: #f3e7d6;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      line-height: 1.4;
+    }
+
+    .plot-armor-overlay-text::after,
+    .plot-armor-overlay-cta::after {
+      content: attr(data-label);
     }
 
     .plot-armor-overlay-cta {
-      color: #9a8775;
-      transition: color 0.15s ease;
-    }
-
-    .${OVERLAY_CLASS}:hover .plot-armor-overlay-cta {
-      color: #ff9e3d;
-    }
-
-    .plot-armor-report-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      margin-left: 8px;
-      padding: 3px 10px;
-      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-      font-size: 11px;
-      font-weight: 500;
-      letter-spacing: -0.01em;
-      text-transform: lowercase;
-      color: #9a8775;
-      background: rgba(16, 12, 10, 0.9);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      border: 1px solid #2c231d;
-      border-radius: 8px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
-      cursor: pointer;
-      z-index: 2147483647;
-      pointer-events: auto;
-      user-select: none;
-      vertical-align: middle;
-      line-height: 1.6;
-      transform-origin: center center;
-      animation: plot-armor-report-enter 0.32s cubic-bezier(0.34, 1.4, 0.64, 1) both;
-      transition:
-        color 0.22s ease,
-        background 0.22s ease,
-        border-color 0.22s ease,
-        box-shadow 0.22s ease,
-        transform 0.26s cubic-bezier(0.34, 1.4, 0.64, 1),
-        opacity 0.28s ease,
-        padding 0.24s ease,
-        max-width 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-        gap 0.24s ease;
-    }
-
-    @keyframes plot-armor-report-enter {
-      from {
-        opacity: 0;
-        transform: translateY(5px) scale(0.92);
-      }
-      to {
-        opacity: 1;
-        transform: translateY(0) scale(1);
-      }
-    }
-
-    @keyframes plot-armor-report-host-enter {
-      from {
-        opacity: 0;
-        transform: scale(0.88);
-      }
-      to {
-        opacity: 1;
-        transform: scale(1);
-      }
-    }
-
-    .plot-armor-report-btn svg {
-      width: 12px;
-      height: 12px;
-      display: block;
-      flex-shrink: 0;
-      color: #ff9e3d;
-      transition: transform 0.26s cubic-bezier(0.34, 1.4, 0.64, 1), color 0.22s ease;
-    }
-
-    .plot-armor-report-btn-text {
-      display: inline-block;
-      transition: opacity 0.2s ease, transform 0.22s ease, max-width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-
-    .plot-armor-report-btn:hover {
-      color: #f3e7d6;
-      background: rgba(28, 23, 20, 0.95);
-      border-color: rgba(255, 94, 126, 0.45);
-    }
-
-    .plot-armor-report-btn.reporting {
-      transform: scale(0.97);
-      border-color: rgba(255, 158, 61, 0.35);
-      pointer-events: none;
-    }
-
-    .plot-armor-report-btn.reporting .plot-armor-report-btn-text {
-      opacity: 0.55;
-    }
-
-    .plot-armor-report-btn.reporting svg {
-      transform: scale(0.92);
-      opacity: 0.7;
-    }
-
-    .plot-armor-report-btn.reported {
-      color: #ff9e3d;
-      border-color: rgba(255, 158, 61, 0.5);
-      background: rgba(28, 23, 20, 0.96);
-      box-shadow: 0 0 0 1px rgba(255, 158, 61, 0.12), 0 4px 14px rgba(0, 0, 0, 0.38);
-      transform: scale(1);
-      pointer-events: none;
-    }
-
-    .plot-armor-report-btn.reported svg {
-      transform: scale(1.08);
-      color: #ffb35c;
-    }
-
-    .plot-armor-report-btn.reported .plot-armor-report-btn-text {
-      opacity: 1;
-      transform: translateY(0);
-    }
-
-    .plot-armor-report-btn.reported-error {
-      color: #ff5e7e;
-      border-color: rgba(255, 94, 126, 0.5);
-      box-shadow: 0 0 0 1px rgba(255, 94, 126, 0.1), 0 4px 14px rgba(0, 0, 0, 0.38);
-    }
-
-    .plot-armor-report-btn.reported-error svg {
-      color: #ff5e7e;
-      transform: scale(1);
-    }
-
-    .plot-armor-report-btn.report-fade-out {
-      opacity: 0;
-      transform: scale(0.94) translateY(3px);
-    }
-
-    .plot-armor-report-btn--host {
-      position: absolute;
-      top: 8px;
-      right: 88px;
-      margin-left: 0;
-      padding: 4px;
-      gap: 0;
-      max-width: 24px;
-      overflow: hidden;
-      background: rgba(16, 12, 10, 0.72);
-      border-color: #2c231d;
-      border-radius: 8px;
-      animation: plot-armor-report-host-enter 0.28s cubic-bezier(0.34, 1.4, 0.64, 1) both;
-    }
-
-    .plot-armor-report-btn--host .plot-armor-report-btn-text {
-      max-width: 0;
-      opacity: 0;
-      white-space: nowrap;
-      overflow: hidden;
-      margin-left: 0;
-    }
-
-    .plot-armor-report-btn--host:hover,
-    .plot-armor-report-btn--host:focus-visible {
-      padding: 4px 10px 4px 6px;
-      gap: 6px;
-      max-width: 200px;
-      border-color: rgba(255, 94, 126, 0.45);
-    }
-
-    .plot-armor-report-btn--host:hover .plot-armor-report-btn-text,
-    .plot-armor-report-btn--host:focus-visible .plot-armor-report-btn-text {
-      max-width: 160px;
-      opacity: 1;
-      margin-left: 4px;
-    }
-
-    .plot-armor-report-btn--host.reporting,
-    .plot-armor-report-btn--host.reported,
-    .plot-armor-report-btn--host.reported-error {
-      padding: 4px 10px 4px 6px;
-      gap: 6px;
-      max-width: 200px;
-    }
-
-    .plot-armor-report-btn--host.reporting .plot-armor-report-btn-text,
-    .plot-armor-report-btn--host.reported .plot-armor-report-btn-text,
-    .plot-armor-report-btn--host.reported-error .plot-armor-report-btn-text {
-      max-width: 160px;
-      opacity: 1;
-      margin-left: 4px;
-    }
-
-    .plot-armor-report-btn--reddit {
-      margin: 0 0 0 4px;
-      padding: 0 10px;
-      height: 32px;
-      font-size: 12px;
+      flex: none;
+      line-height: 1.4;
       font-weight: 600;
-      border-radius: 999px;
-      vertical-align: middle;
-      align-self: center;
-      flex-shrink: 0;
-      box-shadow: none;
-      background: var(--color-button-secondary-bg, transparent);
-      border: var(--border-width-sm, 1px) solid var(--color-neutral-border-weak, rgba(255, 255, 255, 0.14));
-      color: var(--color-neutral-content-weak, #8b949e);
-      transform: translateX(-2px);
+      color: #ff9e3d;
     }
 
-    .plot-armor-report-btn--reddit:hover,
-    .plot-armor-report-btn--reddit:focus-visible {
-      color: var(--color-neutral-content-strong, #e6edf3);
-      background: var(--color-button-secondary-hover, rgba(255, 255, 255, 0.06));
-      border-color: var(--color-neutral-border-strong, rgba(255, 255, 255, 0.22));
-    }
-
-    .plot-armor-report-btn--reddit.reported,
-    .plot-armor-report-btn--reddit.reported-error {
-      background: rgba(28, 23, 20, 0.92);
-      border-color: rgba(255, 158, 61, 0.45);
-    }
+    ${REPORT_BUTTON_CSS}
   `;
   parent.appendChild(style);
 }
@@ -633,11 +574,16 @@ function findRedditCommentBody(container) {
 
 function getPlotArmorBlurSurface(container) {
   if (!(container instanceof Element)) return container;
+  if (isYouTubeHost() && container.matches(YOUTUBE_COMMENT_SELECTOR)) {
+    // Only the comment itself: the name, likes and replies stay usable.
+    return container.querySelector("#expander") || container.querySelector("#content-text") || container;
+  }
   return findRedditCommentBody(container) || container;
 }
 
 function resolvePlotArmorContainer(el) {
   if (!(el instanceof Element)) return el;
+  if (isYouTubeHost()) return el.closest(YOUTUBE_COMMENT_SELECTOR) || el;
   if (isRedditCommentContainer(el)) return el;
   const commentRoot = el.closest(REDDIT_COMMENT_SELECTOR);
   if (commentRoot instanceof Element && findRedditCommentBody(commentRoot) === el) {
@@ -665,7 +611,7 @@ function findRedditFeedWrapper(post) {
 function stripPlotArmorBlurShell(container) {
   if (!(container instanceof Element)) return;
   const blurSurface = getPlotArmorBlurSurface(container);
-  blurSurface.classList.remove(BLUR_CLASS);
+  blurSurface.classList.remove(BLUR_CLASS, "plot-armor-in-place");
   blurSurface.removeAttribute("data-plot-armor-blurred");
   container.classList.remove(BLUR_CLASS);
   container.removeAttribute("data-plot-armor-blurred");
@@ -690,7 +636,7 @@ function syncRedditFeedWrapperState(post) {
   wrapper.setAttribute(USER_REVEALED_ATTR, "1");
   wrapper.setAttribute(PROCESSED_ATTR, "1");
   cancelPendingEvaluation(wrapper);
-  rememberRedditUserReveal(wrapper);
+  rememberUserReveal(wrapper);
   stripPlotArmorBlurShell(wrapper);
 }
 
@@ -727,61 +673,11 @@ function appendReportButtonAfterContent(container, reportBtn) {
 
 const PLOT_ARMOR_SHADOW_STYLE_ID = "plot-armor-shadow-style";
 
-const PLOT_ARMOR_REPORT_SHADOW_CSS = `
-  .plot-armor-report-btn {
-    display: inline-flex !important;
-    align-items: center !important;
-    gap: 6px;
-    margin: 0 0 0 4px !important;
-    padding: 0 10px !important;
-    height: var(--size-button-sm-h, 32px) !important;
-    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-    font-size: 12px !important;
-    font-weight: 600 !important;
-    letter-spacing: -0.01em;
-    text-transform: lowercase;
-    color: var(--color-neutral-content-weak, #8b949e) !important;
-    background: var(--color-button-secondary-bg, transparent) !important;
-    border: var(--border-width-sm, 1px) solid var(--color-neutral-border-weak, rgba(255, 255, 255, 0.14)) !important;
-    border-radius: 999px !important;
-    box-shadow: none !important;
-    cursor: pointer !important;
-    pointer-events: auto !important;
-    user-select: none;
-    vertical-align: middle;
-    line-height: 1.2 !important;
-    flex-shrink: 0 !important;
-    position: relative !important;
-    z-index: 2 !important;
-    visibility: visible !important;
-    opacity: 1 !important;
-    transform: translateX(-2px);
-    animation: plot-armor-report-enter 0.32s cubic-bezier(0.34, 1.4, 0.64, 1) both;
-  }
-  .plot-armor-report-btn svg {
-    width: 12px;
-    height: 12px;
-    display: block;
-    flex-shrink: 0;
-    color: #ff9e3d;
-  }
-  .plot-armor-report-btn:hover,
-  .plot-armor-report-btn:focus-visible {
-    color: var(--color-neutral-content-strong, #e6edf3) !important;
-    background: var(--color-button-secondary-hover, rgba(255, 255, 255, 0.06)) !important;
-    border-color: var(--color-neutral-border-strong, rgba(255, 255, 255, 0.22)) !important;
-  }
-  @keyframes plot-armor-report-enter {
-    from { opacity: 0; transform: translateX(-2px) translateY(4px) scale(0.94); }
-    to { opacity: 1; transform: translateX(-2px) translateY(0) scale(1); }
-  }
-`;
-
 function ensurePlotArmorStylesInRoot(root) {
   if (!(root instanceof ShadowRoot) || root.getElementById(PLOT_ARMOR_SHADOW_STYLE_ID)) return;
   const style = document.createElement("style");
   style.id = PLOT_ARMOR_SHADOW_STYLE_ID;
-  style.textContent = PLOT_ARMOR_REPORT_SHADOW_CSS;
+  style.textContent = REPORT_BUTTON_CSS;
   root.appendChild(style);
 }
 
@@ -853,15 +749,6 @@ function findRedditShareHost(actionBar) {
   return null;
 }
 
-function stylizeRedditReportButton(reportBtn) {
-  reportBtn.classList.add("plot-armor-report-btn--reddit");
-  reportBtn.style.setProperty("display", "inline-flex", "important");
-  reportBtn.style.setProperty("align-items", "center", "important");
-  reportBtn.style.setProperty("flex-shrink", "0", "important");
-  reportBtn.style.setProperty("visibility", "visible", "important");
-  reportBtn.style.setProperty("opacity", "1", "important");
-}
-
 function placeRedditReportButton(container, reportBtn) {
   if (reportBtn.isConnected) return true;
 
@@ -872,8 +759,6 @@ function placeRedditReportButton(container, reportBtn) {
 
   const root = actionBar.getRootNode();
   if (root instanceof ShadowRoot) ensurePlotArmorStylesInRoot(root);
-
-  stylizeRedditReportButton(reportBtn);
 
   const shareHost = findRedditShareHost(actionBar);
   if (shareHost instanceof Element) {
@@ -953,48 +838,249 @@ function appendRedditReportButtonFallback(container, reportBtn, onRedditComment,
   appendReportButtonAfterContent(container, reportBtn);
 }
 
-function dismissReportButton(reportBtn, holdMs = 1000) {
+/** X's action row, and the first of the small icons at its right end. */
+function findXActionRow(article) {
+  const counter =
+    '[data-testid="reply"], [data-testid="retweet"], [data-testid="unretweet"], [data-testid="like"], [data-testid="unlike"], a[href*="/analytics"]';
+  // The last one is this post's own row: a quoted post has none, and photos come before it.
+  const row = Array.from(article.querySelectorAll('[role="group"]'))
+    .filter((group) => group.querySelector('[data-testid="reply"]'))
+    .pop();
+  if (!row) return null;
+  const cells = Array.from(row.children).filter((cell) => !cell.classList.contains("plot-armor-report-btn"));
+  let firstIcon = null;
+  for (let i = cells.length - 1; i >= 0; i -= 1) {
+    if (cells[i].matches(counter) || cells[i].querySelector(counter)) break;
+    firstIcon = cells[i];
+  }
+  return { row, firstIcon };
+}
+
+/** Text and background colours that fit the page around `near`, whatever theme it uses. */
+function applyPageTheme(button, near) {
+  let color = "";
+  for (let node = near; node && !color; node = node.parentElement) {
+    const background = getComputedStyle(node).backgroundColor;
+    if (/^rgb\(/.test(background)) color = background;
+  }
+  if (!color) color = "rgb(255, 255, 255)";
+  const [r, g, b] = color.match(/[\d.]+/g).map(Number);
+  button.dataset.paTheme = r * 0.299 + g * 0.587 + b * 0.114 < 128 ? "dark" : "light";
+  button.style.setProperty("--pa-bg", color);
+}
+
+function floatReportButton(anchor, button) {
+  ensureContainerPosition(anchor);
+  button.classList.add("plot-armor-report-btn--float");
+  anchor.appendChild(button);
+}
+
+/**
+ * Puts a report button where the site keeps its own post buttons.
+ * `isQuiet` marks the one shown while pointing at a post, which must not move the page around.
+ */
+function placeReportButton(container, button, { isQuiet = false } = {}) {
+  applyPageTheme(button, container);
+
+  if (isXHost()) {
+    const actions = findXActionRow(container);
+    if (!actions) {
+      floatReportButton(container, button);
+      button.style.bottom = "4px";
+    } else if (isQuiet) {
+      floatReportButton(actions.row, button);
+      button.style.top = "50%";
+      button.style.marginTop = "-12px";
+      if (actions.firstIcon) {
+        const gap = actions.row.getBoundingClientRect().right - actions.firstIcon.getBoundingClientRect().left;
+        button.style.right = `${Math.max(0, Math.round(gap) + 6)}px`;
+      }
+    } else {
+      button.style.margin = "-2px 4px";
+      // On a phone-width window the words would push the counts into each other.
+      if (actions.row.clientWidth < 440) button.classList.add("plot-armor-report-btn--icon");
+      actions.row.insertBefore(button, actions.firstIcon);
+    }
+    return;
+  }
+
+  if (isYouTubeHost()) {
+    if (container.matches(YOUTUBE_COMMENT_SELECTOR)) {
+      const toolbar = container.querySelector("#toolbar");
+      if (toolbar) {
+        toolbar.appendChild(button);
+        return;
+      }
+    }
+    floatReportButton(container, button);
+    button.style.bottom = "0";
+    return;
+  }
+
+  if (isRedditHost()) {
+    if (isQuiet) {
+      placeRedditReportButton(container, button);
+      return;
+    }
+    // Prefer the post/comment action row beside Share; fall back to inline copy.
+    const isComment = isRedditCommentContainer(container);
+    scheduleRedditReportButtonPlacement(container, button, () => {
+      appendRedditReportButtonFallback(container, button, isComment, getPlotArmorBlurSurface(container));
+    });
+    return;
+  }
+
+  if (isQuiet) {
+    floatReportButton(container, button);
+    button.style.top = "0";
+  } else {
+    appendReportButtonAfterContent(container, button);
+  }
+}
+
+function createReportButton(label) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "plot-armor-report-btn";
+  const text = document.createElement("span");
+  text.className = "plot-armor-report-btn-text";
+  button.append(buildShieldIcon(), text);
+  setReportButtonState(button, label);
+  return button;
+}
+
+function setReportButtonState(button, label, ...states) {
+  button.querySelector(".plot-armor-report-btn-text").dataset.label = label;
+  button.setAttribute("aria-label", label);
+  button.classList.remove("reporting", "reported", "reported-error");
+  button.classList.add(...states);
+}
+
+/** Runs before the site's own click handling, which would open the post. */
+function onReportButtonClick(button, handler) {
+  button.addEventListener(
+    "click",
+    (event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      handler();
+    },
+    { capture: true }
+  );
+}
+
+function dismissReportButton(button, holdMs) {
   setTimeout(() => {
-    if (!reportBtn.isConnected) return;
-    reportBtn.classList.add("report-fade-out");
-    setTimeout(() => reportBtn.remove(), 300);
+    button.classList.add("report-fade-out");
+    setTimeout(() => button.remove(), 250);
   }, holdMs);
 }
 
-function finishReportButtonFeedback(reportBtn, reportText, label, isError = false) {
-  reportBtn.classList.remove("reporting");
-  reportBtn.classList.add("reported");
-  if (isError) reportBtn.classList.add("reported-error");
-  reportText.textContent = label;
-  dismissReportButton(reportBtn, isError ? 1600 : 1100);
+/** Offered for a while after the user reveals a post. */
+function showNotSpoilerButton(container, meta) {
+  const button = createReportButton("Not a spoiler?");
+  button.title = "Tell Plot Armor it should not have hidden this";
+  const revealKey = getRevealKey(container);
+  if (revealKey) button.dataset.paRevealKey = revealKey;
+
+  const autoRemoveTimer = setTimeout(() => button.remove(), 10000);
+  const finish = (label, holdMs, ...states) => {
+    setReportButtonState(button, label, ...states);
+    dismissReportButton(button, holdMs);
+  };
+  const showSendFailure = () => finish("Couldn't send", 1800, "reported", "reported-error");
+
+  onReportButtonClick(button, () => {
+    clearTimeout(autoRemoveTimer);
+    setReportButtonState(button, "Sending…", "reporting");
+    void sendExtensionMessage({
+      type: "REPORT_FALSE_POSITIVE",
+      text: extractContainerText(container).slice(0, 500),
+      ...meta,
+      url: location.href,
+    })
+      .then((response) => {
+        if (response?.ok) finish("Saved", 1200, "reported");
+        else showSendFailure();
+      })
+      .catch(showSendFailure);
+  });
+  placeReportButton(container, button);
 }
 
-/** Place host report chip just left of X's Grok control (avoids overlap with Grok + overflow). */
-function schedulePositionXReportButton(container, reportBtn) {
-  const gapPx = 10;
-  const fallbackRightPx = 88;
-  const run = () => {
-    if (!reportBtn.isConnected || !container.isConnected) return;
-    const grok = container.querySelector('button[aria-label="Grok actions"]');
-    const cRect = container.getBoundingClientRect();
-    if (!grok || !Number.isFinite(cRect.right)) {
-      reportBtn.style.right = `${fallbackRightPx}px`;
-      return;
-    }
-    const gRect = grok.getBoundingClientRect();
-    if (!Number.isFinite(gRect.left) || gRect.width < 2) {
-      reportBtn.style.right = `${fallbackRightPx}px`;
-      return;
-    }
-    const inset = Math.round(cRect.right - gRect.left + gapPx);
-    const minInset = 8;
-    const maxInset = Math.max(minInset, Math.round(cRect.width) - 12);
-    reportBtn.style.right = `${Math.min(maxInset, Math.max(minInset, inset))}px`;
+/** The one "This was a spoiler" button on the page, on the post being pointed at. */
+let missedReport = { container: null, button: null };
+/** Posts already reported as missed, so the report can be taken back. */
+const missedReportIds = new WeakMap();
+
+function clearMissedSpoilerButton() {
+  missedReport.button?.remove();
+  missedReport = { container: null, button: null };
+}
+
+function canReportMissedSpoiler(container) {
+  const verdict = lastVerdicts.get(container);
+  if (!verdict || verdict.reason === "no-active-shows") return false;
+  if (getPlotArmorBlurSurface(container).classList.contains(BLUR_CLASS)) return false;
+  // The page's own video title and description have no room for one.
+  if (isYouTubeHost() && !container.matches(`${YOUTUBE_COMMENT_SELECTOR}, ${YOUTUBE_CARD_SELECTOR}`)) return false;
+  // A post the user revealed was caught, so there is nothing to report.
+  return !wasPlotArmorUserRevealed(container);
+}
+
+function showMissedSpoilerButton(container) {
+  const text = extractContainerText(container);
+  const button = createReportButton("This was a spoiler");
+  button.classList.add("plot-armor-report-btn--icon");
+  const render = () => {
+    const isReported = missedReportIds.get(container)?.text === text;
+    if (isReported) setReportButtonState(button, "Saved · Undo", "reported");
+    else setReportButtonState(button, "This was a spoiler");
   };
-  requestAnimationFrame(() => {
-    run();
-    requestAnimationFrame(run);
+  render();
+
+  onReportButtonClick(button, () => {
+    const reported = missedReportIds.get(container);
+    const isUndo = reported?.text === text;
+    const { reason = "", source = "", matchedShow = "", confidence = null } = lastVerdicts.get(container) || {};
+    setReportButtonState(button, isUndo ? "Removing…" : "Saving…", "reporting");
+    const message = isUndo
+      ? { type: "UNDO_MISSED_SPOILER", id: reported.id }
+      : {
+          type: "REPORT_MISSED_SPOILER",
+          text: text.slice(0, 500),
+          context: getPrecedingContext(container),
+          url: location.href,
+          show: matchedShow,
+          reason,
+          source,
+          confidence,
+        };
+    void sendExtensionMessage(message)
+      .then((response) => {
+        if (!response?.ok) throw new Error(response?.error || "no reply");
+        if (isUndo) missedReportIds.delete(container);
+        else missedReportIds.set(container, { id: response.data.id, text });
+        render();
+      })
+      .catch(() => setReportButtonState(button, "Couldn't save", "reported", "reported-error"));
   });
+  missedReport = { container, button };
+  placeReportButton(container, button, { isQuiet: true });
+}
+
+function setupMissedSpoilerButton() {
+  const candidateSelector = getCandidateSelector();
+  const onPoint = (event) => {
+    if (observersStopped || !(event.target instanceof Element)) return;
+    const hit = event.target.closest(candidateSelector);
+    const container = hit ? resolvePlotArmorContainer(hit) : null;
+    if (container === missedReport.container && missedReport.button?.isConnected) return;
+    clearMissedSpoilerButton();
+    if (container && canReportMissedSpoiler(container)) showMissedSpoilerButton(container);
+  };
+  document.addEventListener("pointerover", onPoint, { passive: true, capture: true });
+  document.addEventListener("focusin", onPoint, { passive: true, capture: true });
 }
 
 function parseRedditThingIdFromTracking(el) {
@@ -1014,6 +1100,15 @@ function parseRedditThingIdFromTracking(el) {
 function redditPermalinkPath(permalink) {
   const path = permalink.startsWith("http") ? new URL(permalink, location.origin).pathname : permalink;
   return path.split("?")[0];
+}
+
+/** Names a post that the page may rebuild or reuse, so a reveal is remembered for the right one. */
+function getRevealKey(container) {
+  if (isYouTubeHost()) {
+    const text = extractContainerText(resolvePlotArmorContainer(container));
+    return text ? `yt:${text}` : null;
+  }
+  return getRedditRevealKey(container);
 }
 
 function getRedditRevealKey(container) {
@@ -1062,9 +1157,9 @@ function getRedditRevealKey(container) {
   return null;
 }
 
-function rememberRedditUserReveal(container) {
-  const key = getRedditRevealKey(container);
-  if (key) redditUserRevealedKeys.add(key);
+function rememberUserReveal(container) {
+  const key = getRevealKey(container);
+  if (key) userRevealedKeys.add(key);
 }
 
 function invalidateContainerEvaluations(container) {
@@ -1091,7 +1186,7 @@ function removePlotArmorReportButtonsInScope(container) {
 
   // Purge the container first so a text-fallback key never includes a button label.
   purgeRoot(logical);
-  const key = getRedditRevealKey(logical);
+  const key = getRevealKey(logical);
   const post = logical.closest("shreddit-post");
   purgeRoot(post);
   purgeRoot(post?.shadowRoot);
@@ -1116,10 +1211,11 @@ function commitPlotArmorUserReveal(container) {
   const logical = resolvePlotArmorContainer(container);
   if (!(logical instanceof Element)) return;
   invalidateContainerEvaluations(logical);
-  logical.setAttribute(USER_REVEALED_ATTR, "1");
+  // On YouTube the same node can hold another video later, so only the text is remembered.
+  if (!isYouTubeHost()) logical.setAttribute(USER_REVEALED_ATTR, "1");
   logical.setAttribute(PROCESSED_ATTR, "1");
   cancelPendingEvaluation(logical);
-  rememberRedditUserReveal(logical);
+  rememberUserReveal(logical);
   syncRedditFeedWrapperState(logical);
 }
 
@@ -1129,8 +1225,9 @@ function wasPlotArmorUserRevealed(container) {
   if (logical.getAttribute(USER_REVEALED_ATTR) === "1") return true;
   const wrapper = logical.matches("shreddit-post") ? findRedditFeedWrapper(logical) : null;
   if (wrapper?.getAttribute(USER_REVEALED_ATTR) === "1") return true;
-  const redditKey = getRedditRevealKey(logical);
-  return Boolean(redditKey && redditUserRevealedKeys.has(redditKey));
+  if (!userRevealedKeys.size) return false;
+  const key = getRevealKey(logical);
+  return Boolean(key && userRevealedKeys.has(key));
 }
 
 function installRedditEarlyRevealGuard() {
@@ -1203,8 +1300,12 @@ function revealContainer(container, options = {}) {
   const blurSurface = getPlotArmorBlurSurface(logicalContainer);
 
   // Generic hosts can stack two+ blurred nodes inside one card.
-  // For Reddit comments, keep reveal local to the clicked comment.
-  if (logicalContainer instanceof Element && !isRedditCommentContainer(logicalContainer)) {
+  // For comments, keep reveal local to the clicked comment.
+  if (
+    logicalContainer instanceof Element &&
+    blurSurface === logicalContainer &&
+    !isRedditCommentContainer(logicalContainer)
+  ) {
     const nestedBlurred = () => Array.from(logicalContainer.querySelectorAll(`:scope .${BLUR_CLASS}`));
     let nested = nestedBlurred();
     while (nested.length) {
@@ -1240,68 +1341,13 @@ function revealContainer(container, options = {}) {
   // removes its own blur, and recording that would leave a Reddit post unprotected for good.
   if (skipReport) return;
 
-  // Show the report button AFTER reveal so the user can read the content first.
-  const onX = isXHost();
-  const reportBtn = document.createElement("button");
-  reportBtn.className = onX ? "plot-armor-report-btn plot-armor-report-btn--host" : "plot-armor-report-btn";
-  reportBtn.title = "Report this as a false positive";
-  reportBtn.setAttribute("aria-label", "Report not a spoiler");
-  reportBtn.style.setProperty("pointer-events", "auto", "important");
-  const revealKey = getRedditRevealKey(logicalContainer);
-  if (revealKey) reportBtn.dataset.paRevealKey = revealKey;
-
-  reportBtn.appendChild(buildShieldIcon());
-  const reportText = document.createElement("span");
-  reportText.className = "plot-armor-report-btn-text";
-  reportText.textContent = "not a spoiler?";
-  reportBtn.appendChild(reportText);
-
-  const autoRemoveTimer = setTimeout(() => reportBtn.remove(), 10000);
-  const showSendFailure = () => finishReportButtonFeedback(reportBtn, reportText, "couldn't send", true);
-
-  reportBtn.addEventListener(
-    "click",
-    (event) => {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      clearTimeout(autoRemoveTimer);
-      reportBtn.classList.add("reporting");
-      reportText.textContent = "sending…";
-      void sendExtensionMessage({
-        type: "REPORT_FALSE_POSITIVE",
-        text: extractContainerText(logicalContainer).slice(0, 500),
-        show,
-        reason,
-        confidence: confidence !== "" ? Number(confidence) : null,
-        source,
-        url: location.href,
-      })
-        .then((response) => {
-          const data = response?.ok ? response.data || {} : {};
-          if (data.ingested) finishReportButtonFeedback(reportBtn, reportText, "thanks!");
-          else if (data.savedLocal) finishReportButtonFeedback(reportBtn, reportText, "logged");
-          else showSendFailure();
-        })
-        .catch(showSendFailure);
-    },
-    { capture: true }
-  );
-
-  if (onX) {
-    // Anchor in the top-right corner of the article. The inline `position` set
-    // while blurred was just cleared above, so reapply it for the chip.
-    ensureContainerPosition(logicalContainer);
-    logicalContainer.appendChild(reportBtn);
-    schedulePositionXReportButton(logicalContainer, reportBtn);
-  } else if (isRedditHost()) {
-    // Prefer the post/comment action row beside Share; fall back to inline copy.
-    const onRedditComment = isRedditCommentContainer(logicalContainer);
-    scheduleRedditReportButtonPlacement(logicalContainer, reportBtn, () => {
-      appendRedditReportButtonFallback(logicalContainer, reportBtn, onRedditComment, blurSurface);
-    });
-  } else {
-    appendReportButtonAfterContent(logicalContainer, reportBtn);
-  }
+  // Offered after the reveal, so the user can read the post first.
+  showNotSpoilerButton(logicalContainer, {
+    show,
+    reason,
+    confidence: confidence ? Number(confidence) : null,
+    source,
+  });
 }
 
 function blurContainer(container, meta = {}) {
@@ -1312,6 +1358,7 @@ function blurContainer(container, meta = {}) {
     debugLog("skip blur: user already revealed this block");
     return;
   }
+  if (missedReport.container === logical) clearMissedSpoilerButton();
   ensureContainerPosition(blurSurface);
 
   const redditCommentBodyOnly = blurSurface !== logical;
@@ -1328,6 +1375,12 @@ function blurContainer(container, meta = {}) {
     intercept.className = "plot-armor-intercept";
     attachAtomicReveal(intercept, logical);
     logical.appendChild(intercept);
+  } else if (isYouTubeHost()) {
+    blurSurface.classList.add("plot-armor-in-place");
+    const intercept = document.createElement("div");
+    intercept.className = "plot-armor-intercept";
+    attachAtomicReveal(intercept, logical);
+    blurSurface.appendChild(intercept);
   } else if (redditCommentBodyOnly) {
     // Reddit shreddit-comment: blur only slot="comment" copy, not meta/actions/replies.
     const blurWrapper = document.createElement("div");
@@ -1366,23 +1419,21 @@ function blurContainer(container, meta = {}) {
   blurSurface.classList.add(BLUR_CLASS);
   blurSurface.setAttribute("data-plot-armor-blurred", "1");
 
-  const overlay = document.createElement("div");
+  const overlay = document.createElement("button");
+  overlay.type = "button";
   overlay.className = OVERLAY_CLASS;
-
-  const dot = document.createElement("span");
-  dot.className = "plot-armor-overlay-dot";
+  const label = meta.matchedShow ? `${meta.matchedShow} spoiler` : "Possible spoiler";
+  overlay.setAttribute("aria-label", `${label}. Show it`);
 
   const textEl = document.createElement("span");
   textEl.className = "plot-armor-overlay-text";
-  textEl.textContent = "hidden by plot armor";
+  textEl.dataset.label = label;
 
   const ctaEl = document.createElement("span");
   ctaEl.className = "plot-armor-overlay-cta";
-  ctaEl.textContent = "click to reveal";
+  ctaEl.dataset.label = "Show";
 
-  overlay.append(dot, textEl, ctaEl);
-  overlay.style.setProperty("z-index", "2147483647", "important");
-  overlay.style.setProperty("pointer-events", "auto", "important");
+  overlay.append(buildShieldIcon(), textEl, ctaEl);
   // Store meta on the element so revealContainer can attach the report button after reveal.
   logical.dataset.paShow = meta.matchedShow || "";
   logical.dataset.paReason = meta.reason || "";
@@ -1391,10 +1442,6 @@ function blurContainer(container, meta = {}) {
 
   attachAtomicReveal(overlay, logical);
   blurSurface.appendChild(overlay);
-
-  // Center within the blur surface (comment body on Reddit, full card elsewhere).
-  overlay.style.top = "50%";
-  overlay.style.left = "50%";
 
   const textLength = extractContainerText(logical).length;
   debugLog("Blur applied", { tag: logical.tagName, className: logical.className, textLength });
@@ -1460,7 +1507,19 @@ function extractXQuotedTweetText(article) {
   return out.join(" ");
 }
 
+/** YouTube: just the words that can spoil, without view counts, dates and channel names. */
+function extractYouTubeText(container) {
+  const textOf = (selector) => collapseWhitespace(container.querySelector(selector)?.textContent);
+  if (container.matches(YOUTUBE_COMMENT_SELECTOR)) return textOf("#content-text");
+  if (container.matches(YOUTUBE_CARD_SELECTOR)) {
+    return collapseWhitespace(`${textOf("#video-title") || textOf("h3")} ${textOf(".metadata-snippet-text")}`);
+  }
+  if (container.matches(YOUTUBE_WATCH_TITLE_SELECTOR)) return textOf("h1");
+  return textOf("#description-inline-expander, ytd-text-inline-expander");
+}
+
 function extractContainerText(container) {
+  if (isYouTubeHost()) return extractYouTubeText(container);
   if (!isRedditHost()) {
     let text = collapseWhitespace(container.innerText);
     if (isXHost()) {
@@ -1490,6 +1549,12 @@ function normalizeHeadingText(value) {
 }
 
 function getPrecedingContext(container) {
+  if (isYouTubeHost()) {
+    // "I can't believe she did that" only makes sense next to the video it is about.
+    const title = collapseWhitespace(document.querySelector(`${YOUTUBE_WATCH_TITLE_SELECTOR} h1`)?.textContent);
+    const isAboutVideo = !container.matches(`${YOUTUBE_CARD_SELECTOR}, ${YOUTUBE_WATCH_TITLE_SELECTOR}`);
+    return isAboutVideo && title ? `Video title: ${title}`.slice(0, 250) : "";
+  }
   let sibling = container.previousElementSibling;
   while (sibling) {
     // Stop at headings or non-text structural elements — they don't give pronoun context.
@@ -1580,7 +1645,11 @@ async function evaluateContainer(container) {
 
   const textToAnalyze = extractContainerText(logical);
   const isRedditComment = isRedditHost() && isRedditCommentContainer(logical);
-  const minLengthForContainer = isRedditComment ? 20 : MIN_TEXT_LENGTH;
+  const isYouTubeComment = isYouTubeHost() && logical.matches(YOUTUBE_COMMENT_SELECTOR);
+  let minLengthForContainer = isRedditComment || isYouTubeComment ? 20 : MIN_TEXT_LENGTH;
+  // Video titles are short: "Ned Stark dies" is enough to spoil.
+  if (isYouTubeHost() && !isYouTubeComment) minLengthForContainer = 8;
+  if (isYouTubeHost()) youtubeCheckedText.set(logical, textToAnalyze);
 
   if (!textToAnalyze || textToAnalyze.length < minLengthForContainer) {
     // X hydrates tweet copy after mount; a first paint under MIN_TEXT_LENGTH used to mark
@@ -1608,7 +1677,7 @@ async function evaluateContainer(container) {
   delete logical.dataset.paTextHydrationAttempts;
 
   const analysisText = textToAnalyze.slice(0, MAX_ANALYZE_CHARS);
-  const sectionHint = isXHost() ? "" : getSectionHint(logical);
+  const sectionHint = isXHost() || isYouTubeHost() ? "" : getSectionHint(logical);
   const precedingContext = getPrecedingContext(logical);
   const evalKeyVersion = openAiKeyVersion;
   const checkKey = `${evalKeyVersion}:${evalShieldListVersion}:${evalGeneration}:${precedingContext}:${analysisText}`;
@@ -1633,6 +1702,8 @@ async function evaluateContainer(container) {
       verdict = response.data;
       checkFailed = !response.ok || Boolean(verdict?.checkFailed);
     }
+
+    if (!isStale() && verdict) lastVerdicts.set(logical, verdict);
 
     if (isStale()) {
       debugLog("skip blur: stale evaluation after reveal or shield list change");
@@ -1773,6 +1844,8 @@ function observeContainer(container) {
 
 function shouldSkipContainer(container) {
   if (!(container instanceof Element)) return true;
+  // The YouTube list already names exact elements. A tile inside a tile is covered by the outer one.
+  if (isYouTubeHost()) return Boolean(container.parentElement?.closest(YOUTUBE_CARD_SELECTOR));
   if (container.closest(EXCLUDE_SELECTOR)) return true;
 
   const className = (container.className || "").toString().toLowerCase();
@@ -1840,15 +1913,49 @@ function shutdownObservers() {
   if (observersStopped) return;
   observersStopped = true;
   clearTimeout(recheckTimer);
+  clearMissedSpoilerButton();
   mutationObserver.disconnect();
   intersectionObserver.disconnect();
   pendingEvaluationQueue.length = 0;
   debugLog("Extension context lost — observers shut down. Reload the page to re-activate Plot Armor.");
 }
 
+const changedYouTubeContainers = new Set();
+let youtubeRefreshTimer = null;
+
+/** YouTube fills existing nodes with new videos and comments, so a finished check can go out of date. */
+function refreshChangedYouTubeContainers() {
+  youtubeRefreshTimer = null;
+  const changed = Array.from(changedYouTubeContainers);
+  changedYouTubeContainers.clear();
+  if (observersStopped) return;
+  changed.forEach((container) => {
+    if (!container.isConnected || !observedContainers.has(container)) return;
+    const checked = youtubeCheckedText.get(container);
+    if (checked === undefined || checked === extractContainerText(container)) return;
+    invalidateContainerEvaluations(container);
+    revealContainer(container, { skipReport: true });
+    if (missedReport.container === container) clearMissedSpoilerButton();
+    lastVerdicts.delete(container);
+    container.removeAttribute(PROCESSED_ATTR);
+    container.removeAttribute(CHECK_FAILED_ATTR);
+    if (container.getAttribute(VISIBLE_ATTR) !== "0") enqueueEvaluation(container, true);
+  });
+}
+
+function noteYouTubeChange(node) {
+  const element = node instanceof Element ? node : node.parentElement;
+  const container = element?.closest(getCandidateSelector());
+  if (!container) return;
+  changedYouTubeContainers.add(container);
+  if (youtubeRefreshTimer == null) youtubeRefreshTimer = setTimeout(refreshChangedYouTubeContainers, DEBOUNCE_MS);
+}
+
 const mutationObserver = new MutationObserver((mutations) => {
   if (observersStopped) return;
+  const onYouTube = isYouTubeHost();
   mutations.forEach((mutation) => {
+    if (onYouTube) noteYouTubeChange(mutation.target);
     mutation.removedNodes.forEach((node) => {
       if (node.nodeType === Node.ELEMENT_NODE) {
         cleanupRemovedSubtree(node);
@@ -1865,6 +1972,7 @@ const mutationObserver = new MutationObserver((mutations) => {
 /** Posts the user already revealed stay revealed: they have read them. */
 function resetAndReevaluate() {
   shieldListVersion += 1;
+  clearMissedSpoilerButton();
   document.querySelectorAll(`[${PROCESSED_ATTR}]`).forEach((el) => {
     el.removeAttribute(PROCESSED_ATTR);
     el.removeAttribute(CHECK_FAILED_ATTR);
@@ -1970,7 +2078,8 @@ function bootPlotArmor() {
     plotArmorBooted = true;
     installRedditEarlyRevealGuard();
     discoverContainers(document);
-    mutationObserver.observe(root, { childList: true, subtree: true });
+    mutationObserver.observe(root, { childList: true, subtree: true, characterData: isYouTubeHost() });
+    setupMissedSpoilerButton();
     setupSpaNavigationListener();
     setupXScrollRediscover();
     debugLog("Semantic scanner initialized");
