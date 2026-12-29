@@ -6,6 +6,8 @@ const JUDGE_FAILURES_KEY = "judgeFailures";
 const LOG_PREFIX = "[Plot Armor background]";
 const DEBUG = false;
 const JUDGE_TIMEOUT_MS = 20_000;
+/** Per post. More was no faster in tests, and it asks about titles that turn out not to matter. */
+const MAX_TITLES_ASKED_AT_ONCE = 2;
 const STORY_GRAPH_TIMEOUT_MS = 90_000;
 const LOOKUP_TIMEOUT_MS = 15_000;
 // A single dropped request is normal; warn only when the AI stays out of reach.
@@ -2501,6 +2503,13 @@ function pickBestEvaluationText(text, matchedShows, showContexts) {
   return bestSnippet;
 }
 
+/** An issue only the user can fix, then an AI out of reach, then one refused post. */
+function judgeErrorRank(error) {
+  if (!error) return 0;
+  if (error.issue === "rejected") return 1;
+  return FREE_STORY_FAILURES.includes(error.issue) ? 3 : 2;
+}
+
 async function handleSemanticCheck(
   textToAnalyze,
   pageUrl = "",
@@ -2717,57 +2726,75 @@ async function handleSemanticCheck(
     let judgeError = null;
     const keyVersionAtStart = keyVersion;
 
-    for (const showName of matchedShows) {
-      const showContext = showContexts[showName] || createFallbackContext();
-      try {
-        const verdict = await runSemanticJudge(showName, showContext, text, precedingContext);
+    // Two titles at a time, likeliest first: asked one by one, a post stays readable for a second per title.
+    const matchCount = (showName) => tier1ByShow[showName]?.matchedCount || 0;
+    const waitingShows = [...matchedShows].sort((a, b) => matchCount(b) - matchCount(a));
+    const verdicts = new Map();
+    let spoiledShow = "";
+    let stopAsking = false;
+    const askAboutNext = async () => {
+      while (waitingShows.length && !stopAsking) {
+        const showName = waitingShows.shift();
         llmCalls += 1;
-        lastSemanticJudgeError = "";
-        const shouldBlur = verdict.isSpoiler && verdict.confidence >= dynamicThreshold;
-        debugLog(`${LOG_PREFIX} SEMANTIC_CHECK tier2 result`, {
-          showName,
-          verdict,
-          shouldBlur,
-          dynamicThreshold,
-          riskScore: signals.riskScore,
-        });
-
-        if (shouldBlur) {
-          finalVerdict = {
-            isSpoiler: true,
-            confidence: verdict.confidence,
-            reason: verdict.reason || "semantic-high-confidence",
-            matchedShow: showName,
-            score: signals.riskScore,
-            sectionHint,
-            containerTag,
-            analyzedTextLength: evaluationText.length,
-          };
-          break;
-        } else if (verdict.isSpoiler) {
-          finalVerdict = {
-            isSpoiler: false,
-            confidence: verdict.confidence,
-            reason: verdict.reason || "semantic-below-threshold",
-            matchedShow: showName,
-            score: signals.riskScore,
-            sectionHint,
-            containerTag,
-            analyzedTextLength: evaluationText.length,
-          };
+        try {
+          const showContext = showContexts[showName] || createFallbackContext();
+          const verdict = await runSemanticJudge(showName, showContext, text, precedingContext);
+          // Another title already decided this post.
+          if (spoiledShow) return;
+          verdicts.set(showName, verdict);
+          lastSemanticJudgeError = "";
+          const shouldBlur = verdict.isSpoiler && verdict.confidence >= dynamicThreshold;
+          debugLog(`${LOG_PREFIX} SEMANTIC_CHECK tier2 result`, {
+            showName,
+            verdict,
+            shouldBlur,
+            dynamicThreshold,
+            riskScore: signals.riskScore,
+          });
+          if (shouldBlur) {
+            spoiledShow = showName;
+            stopAsking = true;
+          }
+        } catch (error) {
+          if (spoiledShow) return;
+          llmCalls -= 1;
+          // The other title may have failed at the same time. Keep the error that matters more.
+          if (judgeErrorRank(error) >= judgeErrorRank(judgeError)) judgeError = error;
+          const normalizedError = normalizeUnknownError(error);
+          const message = normalizedError.message || "Unknown error";
+          // One log per distinct failure. A missing key otherwise prints once per post.
+          if (message !== lastSemanticJudgeError) {
+            lastSemanticJudgeError = message;
+            console.error(`${LOG_PREFIX} semantic judge failed: ${message}`);
+          }
+          // The AI is out of reach for every title, so do not ask about the next one.
+          if (error?.issue && error.issue !== "rejected") stopAsking = true;
         }
-      } catch (error) {
-        judgeError = error;
-        const normalizedError = normalizeUnknownError(error);
-        const message = normalizedError.message || "Unknown error";
-        // One log per distinct failure. A missing key otherwise prints once per post.
-        if (message !== lastSemanticJudgeError) {
-          lastSemanticJudgeError = message;
-          console.error(`${LOG_PREFIX} semantic judge failed: ${message}`);
-        }
-        // The AI is out of reach for every title, so do not ask about the next one.
-        if (error?.issue && error.issue !== "rejected") break;
       }
+    };
+    // After a failed check, one title at a time until the AI answers again.
+    const askerCount = lastSemanticJudgeError ? 1 : MAX_TITLES_ASKED_AT_ONCE;
+    await new Promise((resolve) => {
+      const askers = Array.from({ length: askerCount }, () =>
+        askAboutNext().then(() => spoiledShow && resolve())
+      );
+      void Promise.all(askers).then(resolve);
+    });
+
+    // The title that hides the post, or else the last one that came close.
+    const decidingShow = spoiledShow || matchedShows.findLast((showName) => verdicts.get(showName)?.isSpoiler);
+    if (decidingShow) {
+      const verdict = verdicts.get(decidingShow);
+      finalVerdict = {
+        isSpoiler: Boolean(spoiledShow),
+        confidence: verdict.confidence,
+        reason: verdict.reason || (spoiledShow ? "semantic-high-confidence" : "semantic-below-threshold"),
+        matchedShow: decidingShow,
+        score: signals.riskScore,
+        sectionHint,
+        containerTag,
+        analyzedTextLength: evaluationText.length,
+      };
     }
 
     // A thrown judge used to be stored as "not a spoiler", so a cold start with no
