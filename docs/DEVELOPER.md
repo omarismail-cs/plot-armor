@@ -47,7 +47,7 @@ High-signal patterns can short-circuit to blur or hard-allow (e.g. relationship 
 - **Title-specific:** the judge must name the title the event happens in (`eventTitle`, `happensInThisTitle`) before its verdict; a spoiler for a different title, same franchise or not, is discarded for this shield.
 - **Blind escalation is limited:** text that only says "spoiler" and matches no names is sent to the judge only for shields that have no cast list. A shield with a cast list and zero hits is skipped, because the judge tends to pin any untitled twist on whatever title it is asked about.
 - Judge failures log a **normalized error payload** (not opaque `[object Object]`).
-- With multiple active titles, the service may run **one LLM call per title** until a confident hit or the list is exhausted.
+- With multiple matching titles, each gets its own LLM call, **two at a time**, starting with the title that has the most matching words. The first confident hit hides the post without waiting for the rest. After a failed check, titles are asked one at a time until the AI answers again. One combined question for all titles was tested and dropped: it halved the calls but missed spoilers that do not name their title.
 
 ### Verdict cache
 

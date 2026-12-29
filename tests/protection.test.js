@@ -855,6 +855,54 @@ test("removing the key clears a warning about it", async () => {
   assert.equal(bg.local.protectionIssue, "");
 });
 
+const TITLES = ["Severance", "Succession", "Andor", "Loki"];
+const titleAsked = (body) => TITLES.find((title) => body.messages[0].content.includes(`media title: "${title}"`));
+const checkTitles = (bg) =>
+  bg.handleSemanticCheck(`${TITLES.join(", ")} kept me hooked all week, Cassian most of all.`, "", "", "P", "", TITLES);
+const spoiler = () => openAiReply({ isSpoiler: true, confidence: 0.95, reason: "ends" });
+
+test("two titles are asked about at a time, the one with the most matching words first", async () => {
+  let running = 0;
+  let most = 0;
+  const asked = [];
+  const bg = loadBackground({
+    local: { showContexts: { Andor: { key_characters: ["Cassian Andor"] } } },
+    openAi: async (body) => {
+      asked.push(titleAsked(body));
+      most = Math.max(most, (running += 1));
+      await wait(20);
+      running -= 1;
+      return notSpoiler();
+    },
+  });
+  assert.equal((await checkTitles(bg)).isSpoiler, false);
+  assert.deepEqual(asked, ["Andor", "Severance", "Succession", "Loki"]);
+  assert.equal(most, 2);
+});
+
+test("the first title that is spoiled hides the post without waiting for the other", async () => {
+  let calls = 0;
+  let answerOther;
+  const other = new Promise((resolve) => (answerOther = resolve));
+  const bg = loadBackground({
+    openAi: async (body) => {
+      calls += 1;
+      if (titleAsked(body) === "Succession") return spoiler();
+      await other;
+      return httpError(400);
+    },
+  });
+  const verdict = await checkTitles(bg);
+  assert.equal(verdict.isSpoiler, true);
+  assert.equal(verdict.matchedShow, "Succession");
+  answerOther();
+  await wait(20);
+  // The late failure changes nothing: the verdict is kept and the other two titles are not asked about.
+  assert.equal((await checkTitles(bg)).source, "cache-hit");
+  assert.equal(calls, 2);
+  assert.ok(!bg.local.judgeFailures);
+});
+
 test("one post does not keep calling an AI that cannot answer", async () => {
   const shows = ["Severance", "Succession", "Andor"];
   for (const [response, expectedCalls] of [
@@ -869,7 +917,13 @@ test("one post does not keep calling an AI that cannot answer", async () => {
         return response;
       },
     });
-    await bg.handleSemanticCheck("Severance, Succession and Andor kept me hooked all week.", "", "", "P", "", shows);
+    const check = () =>
+      bg.handleSemanticCheck("Severance, Succession and Andor kept me hooked all week.", "", "", "P", "", shows);
+    // The first post asks about two titles together. After that, one shows that the AI is still down.
+    await check();
+    assert.equal(calls, expectedCalls * 2);
+    calls = 0;
+    await check();
     await wait(20);
     assert.equal(calls, expectedCalls);
     assert.notEqual(bg.local.protectionIssue, "unreachable");
