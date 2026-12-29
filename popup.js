@@ -548,8 +548,9 @@ function renderSuggestions(results) {
 
 function searchTmdbSuggestions(query) {
   if (searchDebounce) clearTimeout(searchDebounce);
+  // Counted now, so a slow answer for the shorter text is not shown while typing goes on.
+  const token = ++latestSearchToken;
   searchDebounce = setTimeout(() => {
-    const token = ++latestSearchToken;
     chrome.runtime.sendMessage({ type: "TMDB_SEARCH", query }, (response) => {
       const failed = Boolean(chrome.runtime.lastError) || !response?.ok;
       if (token !== latestSearchToken) return;

@@ -1160,7 +1160,7 @@ async function searchTmdbTitles(query) {
   });
   if (!response.ok) {
     const errorBody = await response.text();
-    throw new Error(`TMDB search failed ${response.status}: ${errorBody}`);
+    throw new Error(`TMDB search failed ${response.status}: ${errorBody.slice(0, 200)}`);
   }
 
   const data = await response.json();
@@ -1719,7 +1719,7 @@ async function handleShowAdded(showName, tmdbSelection = null, isCurrent = () =>
       context = await learnShowContext(showName, tmdbContext, null, wikiTexts[0]);
     }
   } catch (error) {
-    console.error(`${LOG_PREFIX} Context fetch failed for ${showName}, using fallback:`, error);
+    console.error(`${LOG_PREFIX} Context fetch failed for ${showName}, using fallback:`, normalizeUnknownError(error).message);
     context = createFallbackContext();
     incomplete = true;
     aiError = error;
