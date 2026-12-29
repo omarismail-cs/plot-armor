@@ -169,6 +169,10 @@ function shieldToggleLabel(show, active) {
   return active ? `Hiding ${show} spoilers. Click to pause` : `${show} is paused. Click to turn on`;
 }
 
+function gaveUpOnStory(show) {
+  return isShowActive(show) && Boolean(storyRetries[show]) && !storyRetries[show].nextAt;
+}
+
 function statusText(show) {
   if (pendingKeywordSync.has(show)) return "reading the script…";
   const retry = isShowActive(show) && storyRetries[show];
@@ -205,6 +209,7 @@ function applyShieldState(show, active, { animate = false } = {}) {
   if (!input) return false;
 
   row.classList.toggle("show-paused", !active && !pendingKeywordSync.has(show));
+  row.classList.toggle("is-error", !pendingKeywordSync.has(show) && gaveUpOnStory(show));
   row.querySelector(".status").textContent = statusText(show);
   if (input.checked !== active) input.checked = active;
   input.setAttribute("aria-label", shieldToggleLabel(show, active));
@@ -286,7 +291,7 @@ function renderShows(shows) {
       li.setAttribute("aria-busy", "true");
       swInput.disabled = true;
       removeBtn.disabled = true;
-    } else if (storyRetries[show] && !storyRetries[show].nextAt) {
+    } else if (gaveUpOnStory(show)) {
       li.classList.add("is-error");
     }
 

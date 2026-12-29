@@ -1664,6 +1664,13 @@ function scheduleRecheck() {
   recheckTimer = setTimeout(recheckFailedContainers, delay);
 }
 
+/** A YouTube blur can stay on during a recheck, until there is a new answer. */
+function removeKeptBlur(container) {
+  if (isYouTubeHost() && getPlotArmorBlurSurface(container).classList.contains(BLUR_CLASS)) {
+    revealContainer(container, { skipReport: true });
+  }
+}
+
 async function evaluateContainer(container) {
   if (!(container instanceof Element)) return;
   const logical = resolvePlotArmorContainer(container);
@@ -1675,6 +1682,7 @@ async function evaluateContainer(container) {
     if (isAboutVideo && getYouTubeWatchTitle(logical) !== lastWatchTitle) lastWatchTitle = "";
   }
   if (wasPlotArmorUserRevealed(logical)) {
+    removeKeptBlur(logical);
     logical.setAttribute(PROCESSED_ATTR, "1");
     return;
   }
@@ -1711,6 +1719,7 @@ async function evaluateContainer(container) {
         return;
       }
     }
+    removeKeptBlur(logical);
     logical.setAttribute(PROCESSED_ATTR, "1");
     return;
   }
@@ -1744,10 +1753,7 @@ async function evaluateContainer(container) {
     }
 
     if (!isStale() && verdict) lastVerdicts.set(logical, verdict);
-    // A YouTube blur can stay on during a recheck. This answer replaces it.
-    if (isYouTubeHost() && !isStale() && verdict && !checkFailed && getPlotArmorBlurSurface(logical).classList.contains(BLUR_CLASS)) {
-      revealContainer(logical, { skipReport: true });
-    }
+    if (!isStale() && verdict && !checkFailed) removeKeptBlur(logical);
 
     if (isStale()) {
       debugLog("skip blur: stale evaluation after reveal or shield list change");

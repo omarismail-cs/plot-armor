@@ -1435,12 +1435,12 @@ let perShowWrite = Promise.resolve();
 /**
  * All titles share one storage key and a story graph takes many seconds to build, so each change
  * re-reads the latest copy and waits its turn. Otherwise two adds overwrite each other.
- * `change` can return false to leave storage untouched.
+ * `change` can return false to leave storage untouched. What it reads itself is up to date too.
  */
 function updatePerShow(key, change) {
   const write = perShowWrite.then(async () => {
     const byShow = (await chrome.storage.local.get([key]))[key] || {};
-    if (change(byShow) !== false) await chrome.storage.local.set({ [key]: byShow });
+    if ((await change(byShow)) !== false) await chrome.storage.local.set({ [key]: byShow });
     return byShow;
   });
   perShowWrite = write.catch(() => {});
@@ -1456,7 +1456,8 @@ function hasStoryGraph(showContext) {
 /** How often each title was removed, so a build that was still running does not bring it back. */
 const showRemovals = new Map();
 
-async function handleShowAdded(showName, tmdbSelection = null) {
+/** `isCurrent` turns false when a newer build of the same title has started. */
+async function handleShowAdded(showName, tmdbSelection = null, isCurrent = () => true) {
   const removalsAtStart = showRemovals.get(showName);
   let keyVersionAtStart = keyVersion;
   let aiError = null;
@@ -1530,7 +1531,7 @@ async function handleShowAdded(showName, tmdbSelection = null) {
     incomplete = true;
   }
   await updateShowContexts((showContexts) => {
-    if (showRemovals.get(showName) !== removalsAtStart) return false;
+    if (showRemovals.get(showName) !== removalsAtStart || !isCurrent()) return false;
     // A failed, partial or empty rebuild must not replace a graph that already works.
     if (hasStoryGraph(showContexts[showName]) && (incomplete || !hasStoryGraph(context))) {
       incomplete = true;
@@ -1563,23 +1564,36 @@ async function handleShowAdded(showName, tmdbSelection = null) {
   };
 }
 
-const storyBuildsRunning = new Set();
+/** The latest running build of each title: { tmdbId, result } */
+const storyBuilds = new Map();
 /** When a story graph next needs a retry. 0 means look now. */
 let nextStoryCheckAt = 0;
 let isRetryingStories = false;
 
 /** Builds a story graph and remembers to try again when that fails. */
-async function buildStory(showName, tmdbSelection, isRetry = false) {
-  const removalsAtStart = showRemovals.get(showName);
+function buildStory(showName, tmdbSelection, isRetry = false) {
+  const tmdbId = tmdbSelection?.id;
+  const running = storyBuilds.get(showName);
+  // Added again during its retry: the same work is already being done.
+  if (running && running.tmdbId === tmdbId && running.keyVersion === keyVersion) return running.result;
+  const build = { tmdbId, keyVersion };
+  storyBuilds.set(showName, build);
+  build.result = runStoryBuild(showName, tmdbSelection, isRetry, build);
+  return build.result;
+}
+
+async function runStoryBuild(showName, tmdbSelection, isRetry, build) {
+  // A newer build or a removal has the last word.
+  const isCurrent = () => storyBuilds.get(showName) === build;
   const setRetry = (getRetry) =>
     updatePerShow(STORY_RETRIES_KEY, (retries) => {
-      if (showRemovals.get(showName) !== removalsAtStart) return false;
+      if (!isCurrent()) return false;
       const retry = getRetry(retries[showName]?.attempts || 0);
+      if (retry === false) return false;
       if (retry) retries[showName] = retry;
       else delete retries[showName];
     });
   let attemptsBefore = 0;
-  storyBuildsRunning.add(showName);
   acquireServiceWorkerKeepAlive();
   try {
     // Saved before the build, so one that is cut off halfway counts too.
@@ -1588,28 +1602,33 @@ async function buildStory(showName, tmdbSelection, isRetry = false) {
       const used = isRetry ? attempts + 1 : 0;
       return { attempts: used, nextAt: used < STORY_RETRY_DELAYS_MS.length ? Date.now() + STORY_RETRY_DELAYS_MS[used] : null };
     });
-    const result = await handleShowAdded(showName, tmdbSelection);
+    const result = await handleShowAdded(showName, tmdbSelection, isCurrent);
     if (!result.incomplete) {
       // An empty answer means the AI does not know this title. Asking again would not help.
       await setRetry((attempts) => (result.isEmpty ? { attempts, nextAt: null } : null));
     } else if (FREE_STORY_FAILURES.includes(result.issue)) {
-      await setRetry(() => ({ attempts: attemptsBefore, nextAt: Date.now() + 60 * MINUTE_MS }));
+      // With a new key it is already set to be tried again now.
+      await setRetry(
+        () => build.keyVersion === keyVersion && { attempts: attemptsBefore, nextAt: Date.now() + 60 * MINUTE_MS }
+      );
     }
     return result;
   } finally {
-    storyBuildsRunning.delete(showName);
+    if (isCurrent()) storyBuilds.delete(showName);
     nextStoryCheckAt = 0;
     releaseServiceWorkerKeepAlive();
+    void retryMissingStories();
   }
 }
 
 /** The next title to retry now, if any. Also notes titles that never got a story graph, as on a second computer. */
 async function findStoryToRetry() {
-  const sync = await chrome.storage.sync.get(["protectedShows", "activeProtectedShows", "showTmdbIds"]);
-  const shows = sync.protectedShows || [];
-  const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY]);
-  const contexts = local[SHOW_CONTEXTS_KEY] || {};
-  const retries = await updatePerShow(STORY_RETRIES_KEY, (saved) => {
+  let sync;
+  let shows;
+  const retries = await updatePerShow(STORY_RETRIES_KEY, async (saved) => {
+    sync = await chrome.storage.sync.get(["protectedShows", "activeProtectedShows", "showTmdbIds"]);
+    shows = sync.protectedShows || [];
+    const contexts = (await chrome.storage.local.get([SHOW_CONTEXTS_KEY]))[SHOW_CONTEXTS_KEY] || {};
     const removed = Object.keys(saved).filter((show) => !shows.includes(show));
     const unknown = shows.filter((show) => !saved[show] && !hasStoryGraph(contexts[show]));
     removed.forEach((show) => delete saved[show]);
@@ -1617,7 +1636,7 @@ async function findStoryToRetry() {
     return removed.length + unknown.length > 0;
   });
   const waiting = shows.filter(
-    (show) => retries[show]?.nextAt && sync.activeProtectedShows?.[show] !== false && !storyBuildsRunning.has(show)
+    (show) => retries[show]?.nextAt && sync.activeProtectedShows?.[show] !== false && !storyBuilds.has(show)
   );
   const showName = waiting.find((show) => retries[show].nextAt <= Date.now());
   return {
@@ -1651,6 +1670,7 @@ async function retryMissingStories() {
 async function handleShowRemoved(showName) {
   debugLog(`${LOG_PREFIX} SHOW_REMOVED received`, { showName });
   showRemovals.set(showName, (showRemovals.get(showName) || 0) + 1);
+  storyBuilds.delete(showName);
   await updatePerShow(STORY_RETRIES_KEY, (retries) => {
     if (!retries[showName]) return false;
     delete retries[showName];
@@ -2582,7 +2602,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   keyVersion += 1;
   void reportJudgeHealth();
   void updatePerShow(STORY_RETRIES_KEY, (retries) => {
-    const shows = Object.keys(retries).filter((show) => !storyBuildsRunning.has(show));
+    const shows = Object.keys(retries);
     shows.forEach((show) => (retries[show] = { attempts: 0, nextAt: Date.now() }));
     return shows.length > 0;
   }).then(() => {

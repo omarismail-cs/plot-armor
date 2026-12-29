@@ -27,15 +27,21 @@ function openAiReply(graph) {
 }
 
 /** `openAi(body)` returns the response for each OpenAI call; `seasons` makes TMDB describe a TV show. */
-function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", reports }) {
+function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", reports, slowRead = {} }) {
   for (const key of ["OPENAI_API_KEY", "TMDB_READ_ACCESS_TOKEN"]) if (!(key in local)) local[key] = "test";
   let writes = 0;
   let badge = "";
   let onStorageChanged = () => {};
   let onMessage;
   const area = (store) => ({
-    get: async (keys) =>
-      structuredClone(Object.fromEntries([].concat(keys).filter((k) => k in store).map((k) => [k, store[k]]))),
+    get: async (keys) => {
+      const found = structuredClone(Object.fromEntries([].concat(keys).filter((k) => k in store).map((k) => [k, store[k]])));
+      if (slowRead.key && [].concat(keys).includes(slowRead.key)) {
+        slowRead.key = "";
+        await wait(slowRead.ms);
+      }
+      return found;
+    },
     set: async (values) => {
       if (values.showContexts) writes += 1;
       Object.assign(store, structuredClone(values));
@@ -78,6 +84,7 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
     badge: () => badge,
     sendMessage: (message) =>
       new Promise((resolve) => assert.equal(onMessage(message, {}, resolve), true, "keeps the reply channel open")),
+    changeSync: (changes) => onStorageChanged(changes, "sync"),
     saveKey: async (key) => {
       local.OPENAI_API_KEY = key;
       onStorageChanged({ OPENAI_API_KEY: { newValue: key } }, "local");
@@ -217,6 +224,82 @@ test("removing a title during its retry leaves nothing behind", async () => {
   await wait(100);
   assert.equal(retries(), undefined);
   assert.equal(bg.local.showContexts.Show, undefined);
+});
+
+const OTHER_GRAPH = { key_characters: ["Jon Snow"], character_deaths: [] };
+const addShow = (bg, id) => bg.sendMessage({ type: "SHOW_ADDED", showName: "Show", tmdbSelection: { id, mediaType: "tv" } });
+
+test("adding a title again during its retry does not pay twice", async () => {
+  const { bg, requests, retries } = loadWithRetry({
+    openAi: async () => {
+      await wait(40);
+      return openAiReply(GOOD_GRAPH);
+    },
+  });
+  await wait(15);
+  const reply = await addShow(bg, 7);
+  assert.equal(reply.data.incomplete, false);
+  assert.equal(requests.length, 1);
+  assert.equal(retries(), undefined);
+});
+
+test("a slow retry does not replace what the user picked meanwhile", async () => {
+  for (const lateReply of [openAiReply(GOOD_GRAPH), openAiReply({}), httpError(401)]) {
+    let calls = 0;
+    const { bg, retries } = loadWithRetry({
+      openAi: async () => {
+        if ((calls += 1) > 1) return openAiReply(OTHER_GRAPH);
+        await wait(80);
+        return lateReply;
+      },
+    });
+    await wait(15);
+    await addShow(bg, 8);
+    await wait(120);
+    assert.equal(calls, 2);
+    assert.deepEqual([...bg.local.showContexts.Show.key_characters], ["Jon Snow"]);
+    assert.equal(retries(), undefined);
+  }
+});
+
+test("a key saved during a failing build is used right after it", async () => {
+  for (const [attempts, status] of [[0, 401], [3, 400]]) {
+    let calls = 0;
+    const { bg, retries } = loadWithRetry({
+      retry: { attempts, nextAt: 1 },
+      openAi: async () => {
+        if ((calls += 1) > 1) return openAiReply(GOOD_GRAPH);
+        await wait(60);
+        return httpError(status);
+      },
+    });
+    await wait(15);
+    await bg.saveKey("new");
+    await wait(120);
+    assert.equal(calls, 2);
+    assert.deepEqual([...bg.local.showContexts.Show.key_characters], GOOD_GRAPH.key_characters);
+    assert.equal(retries(), undefined);
+  }
+});
+
+test("checking for retries while a title is being saved does not queue it again", async () => {
+  const slowRead = {};
+  const bg = loadBackground({
+    seasons: 1,
+    slowRead,
+    sync: { protectedShows: ["Show"] },
+    openAi: async () => {
+      // The retry check reads the story graphs now, and gets its answer after this title was saved.
+      Object.assign(slowRead, { key: "showContexts", ms: 60 });
+      bg.changeSync({ protectedShows: {} });
+      await wait(20);
+      return openAiReply(GOOD_GRAPH);
+    },
+  });
+  await addShow(bg, 7);
+  await wait(100);
+  assert.equal(slowRead.key, "", "the read was held back");
+  assert.equal(bg.local.storyRetries.Show, undefined);
 });
 
 test("a failed add is remembered for a retry", async () => {
