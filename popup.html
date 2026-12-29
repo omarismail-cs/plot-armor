@@ -302,37 +302,66 @@
         max-height: 320px;
       }
 
+      /* The empty screen is a clapperboard with the message written on it. */
       #emptyState {
-        margin: 0;
-        padding: 26px 28px 30px;
-        text-align: center;
-        color: var(--muted-foreground);
+        width: 288px;
+        margin: 54px auto 22px;
+        filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.45));
       }
 
-      .clapper {
+      .slate-top {
         display: block;
-        margin: 0 auto 12px;
         overflow: visible;
-        color: var(--primary);
-        filter: drop-shadow(0 0 8px rgba(255, 158, 61, 0.35));
       }
 
       /* Claps once when it appears, then stays open. */
-      .clapper-arm {
-        transform-box: view-box;
-        transform-origin: 5px 10.4px;
-        transform: rotate(-20deg);
+      .slate-arm {
+        transform-origin: 14px 30px;
+        transform: rotate(-9deg);
         animation: pa-clap 700ms 250ms ease-in-out;
       }
 
       @keyframes pa-clap {
         25% {
-          transform: rotate(-26deg);
+          transform: rotate(-13deg);
         }
         45%,
         55% {
           transform: rotate(0deg);
         }
+      }
+
+      .slate-board {
+        margin: 0;
+        padding: 0 16px 16px;
+        border: 1px solid #3d3129;
+        border-top: 0;
+        border-radius: 0 0 10px 10px;
+        background: linear-gradient(#211a16, #1a1411);
+        color: var(--muted-foreground);
+        font-size: 13px;
+      }
+
+      .slate-fields {
+        display: flex;
+        margin: 0 -16px 14px;
+        border-bottom: 1px solid #3d3129;
+        font: 500 11px/1 var(--font-mono);
+      }
+
+      .slate-fields span {
+        flex: 1;
+        padding: 10px 0 10px 16px;
+      }
+
+      .slate-fields span + span {
+        border-left: 1px solid #3d3129;
+      }
+
+      .slate-fields b {
+        margin-left: 5px;
+        font-weight: 500;
+        color: var(--primary);
       }
 
       #emptyState strong {
@@ -579,22 +608,40 @@
     </div>
 
     <div class="scroll-area">
-      <p id="emptyState" hidden>
-        <svg class="clapper" width="56" height="56" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true">
-          <linearGradient id="clapperStripes" gradientUnits="userSpaceOnUse" x1="4" y1="0" x2="26" y2="0">
-            <stop stop-color="#ffc857" />
-            <stop offset="0.5" stop-color="#ff7a4d" />
-            <stop offset="1" stop-color="#ff5e7e" />
-          </linearGradient>
-          <path d="M4 11.8h22v10.4a2.2 2.2 0 0 1-2.2 2.2H6.2A2.2 2.2 0 0 1 4 22.2z" fill="rgba(255, 158, 61, 0.1)" />
-          <g class="clapper-arm" stroke="url(#clapperStripes)">
-            <rect x="4" y="5.4" width="22" height="5" rx="1.2" />
-            <path d="M9 10.4l2.4-5M14.6 10.4l2.4-5M20.2 10.4l2.4-5" />
+      <div id="emptyState" hidden>
+        <svg class="slate-top" width="288" height="48" viewBox="0 0 288 48" aria-hidden="true">
+          <clipPath id="slateBar"><rect x="4" width="284" height="16" rx="2" /></clipPath>
+          <g class="slate-arm">
+            <g transform="translate(0 14)" clip-path="url(#slateBar)">
+              <rect width="288" height="16" fill="#2b221d" />
+              <path fill="#ffc857" d="M56 0h17L63 16h-17z" />
+              <path fill="#ffb347" d="M92 0h17L99 16h-17z" />
+              <path fill="#ff9e3d" d="M128 0h17L135 16h-17z" />
+              <path fill="#ff7a4d" d="M164 0h17L171 16h-17z" />
+              <path fill="#ff6a66" d="M200 0h17L207 16h-17z" />
+              <path fill="#ff5e7e" d="M236 0h17L243 16h-17z" />
+              <path fill="#d94f6c" d="M272 0h17L279 16h-17z" />
+            </g>
           </g>
+          <g transform="translate(0 32)" clip-path="url(#slateBar)">
+            <rect width="288" height="16" fill="#2b221d" />
+              <path fill="#ffc857" d="M46 0h17L73 16h-17z" />
+              <path fill="#ffb347" d="M82 0h17L109 16h-17z" />
+              <path fill="#ff9e3d" d="M118 0h17L145 16h-17z" />
+              <path fill="#ff7a4d" d="M154 0h17L181 16h-17z" />
+              <path fill="#ff6a66" d="M190 0h17L217 16h-17z" />
+              <path fill="#ff5e7e" d="M226 0h17L253 16h-17z" />
+              <path fill="#d94f6c" d="M262 0h17L289 16h-17z" />
+          </g>
+          <path d="M3 12h22l18 20v16H0V15a3 3 0 0 1 3-3z" fill="#3d3129" />
+          <g fill="#a08d7a"><circle cx="14" cy="23" r="2.4" /><circle cx="11" cy="40" r="2.4" /><circle cx="32" cy="40" r="2.4" /></g>
         </svg>
-        <strong>Nothing protected yet</strong>
-        Search for a show or movie above, and Plot Armor will hide its spoilers as you browse.
-      </p>
+        <div class="slate-board">
+          <div class="slate-fields" aria-hidden="true"><span>Scene<b>1</b></span><span>Take<b>1</b></span><span>Roll<b>PA</b></span></div>
+          <strong>Nothing protected yet</strong>
+          Search for a show or movie above, and Plot Armor will hide its spoilers as you browse.
+        </div>
+      </div>
       <ul id="showList"></ul>
     </div>
 
