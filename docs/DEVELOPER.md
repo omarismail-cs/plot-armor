@@ -73,8 +73,8 @@ High-signal patterns can short-circuit to blur or hard-allow (e.g. relationship 
 
 ## Popup / storage model
 
-- **Sync:** `protectedShows`, `activeProtectedShows` (paused titles are skipped by the background check).
-- **Local:** `showContexts`, `showThumbnails`, `evalCache`, `false_positives`, `missed_spoilers`.
+- **Sync:** `protectedShows`, `activeProtectedShows`, `showTmdbIds` (paused titles are skipped by the background check).
+- **Local:** `showContexts`, `storyRetries`, `showThumbnails`, `evalCache`, `false_positives`, `missed_spoilers`.
 - Adds require a TMDB suggestion row (id + media type); free-text titles are not accepted.
 
 ## Debug checklist
@@ -108,6 +108,7 @@ chrome.storage.local.set({ showContexts: {} });
 
 ## When the AI cannot answer
 
+- A missing or incomplete story graph is rebuilt while you browse: after 10 minutes, 1, 6 and 24 hours, then not again until you add the title again or change the OpenAI key. A missing or bad key and an empty account do not use up a try. Paused titles wait.
 - OpenAI calls have a time limit and one retry (dropped connection, 429, 5xx). Keys are read on every call, so a new one works at once.
 - `reportJudgeHealth` stores the reason in `chrome.storage.local` as `protectionIssue` (`no-key`, `bad-key`, `no-credit`, `unreachable`), which shows a `!` badge and a warning in the popup. `unreachable` needs three failed posts in a row (counted in storage, since the service worker restarts). The next answer or a changed key clears it.
 - A verdict with `checkFailed` is not cached. The page marks the post `data-plot-armor-check-failed` and checks it again after 5 s, 30 s, then every 2 min, or as soon as the key changes or the issue clears. `no-key`, `bad-key` and `rejected` (OpenAI refused that one request) skip the timer.

@@ -1664,12 +1664,25 @@ function scheduleRecheck() {
   recheckTimer = setTimeout(recheckFailedContainers, delay);
 }
 
+/** A YouTube blur can stay on during a recheck, until there is a new answer. */
+function removeKeptBlur(container) {
+  if (isYouTubeHost() && getPlotArmorBlurSurface(container).classList.contains(BLUR_CLASS)) {
+    revealContainer(container, { skipReport: true });
+  }
+}
+
 async function evaluateContainer(container) {
   if (!(container instanceof Element)) return;
   const logical = resolvePlotArmorContainer(container);
   if (logical.getAttribute(PROCESSED_ATTR) === "1") return;
-  if (isYouTubeHost()) youtubeCheckedContent.set(logical, getYouTubeContent(logical));
+  if (isYouTubeHost()) {
+    youtubeCheckedContent.set(logical, getYouTubeContent(logical));
+    // Checked without the title, or with another one: compare everything when the title next changes.
+    const isAboutVideo = logical.matches(`${YOUTUBE_COMMENT_SELECTOR}, ${YOUTUBE_WATCH_DESCRIPTION_SELECTOR}`);
+    if (isAboutVideo && getYouTubeWatchTitle(logical) !== lastWatchTitle) lastWatchTitle = "";
+  }
   if (wasPlotArmorUserRevealed(logical)) {
+    removeKeptBlur(logical);
     logical.setAttribute(PROCESSED_ATTR, "1");
     return;
   }
@@ -1706,6 +1719,7 @@ async function evaluateContainer(container) {
         return;
       }
     }
+    removeKeptBlur(logical);
     logical.setAttribute(PROCESSED_ATTR, "1");
     return;
   }
@@ -1739,6 +1753,7 @@ async function evaluateContainer(container) {
     }
 
     if (!isStale() && verdict) lastVerdicts.set(logical, verdict);
+    if (!isStale() && verdict && !checkFailed) removeKeptBlur(logical);
 
     if (isStale()) {
       debugLog("skip blur: stale evaluation after reveal or shield list change");
@@ -1791,7 +1806,10 @@ function pumpEvaluationQueue() {
     if (!next || !next.isConnected) continue;
     const logical = resolvePlotArmorContainer(next);
     if (logical.getAttribute(PROCESSED_ATTR) === "1") continue;
-    if (wasPlotArmorUserRevealed(logical)) continue;
+    if (wasPlotArmorUserRevealed(logical)) {
+      removeKeptBlur(logical);
+      continue;
+    }
 
     activeEvaluations += 1;
     void evaluateContainer(next).finally(() => {
@@ -1805,7 +1823,10 @@ function enqueueEvaluation(container, priority = false) {
   if (!(container instanceof Element)) return;
   const logical = resolvePlotArmorContainer(container);
   if (logical.getAttribute(PROCESSED_ATTR) === "1") return;
-  if (wasPlotArmorUserRevealed(logical)) return;
+  if (wasPlotArmorUserRevealed(logical)) {
+    removeKeptBlur(logical);
+    return;
+  }
   if (queuedContainers.has(container)) {
     // Already queued — if now high priority, move to front.
     if (priority) {
@@ -1989,10 +2010,13 @@ function refreshChangedYouTubeContainers() {
   changed.forEach((container) => {
     if (!container.isConnected || !observedContainers.has(container)) return;
     const content = getYouTubeContent(container);
-    if (youtubeCheckedContent.get(container) === content) return;
+    const checkedContent = youtubeCheckedContent.get(container);
+    if (checkedContent === content) return;
     youtubeCheckedContent.set(container, content);
     invalidateContainerEvaluations(container);
-    revealContainer(container, { skipReport: true });
+    // Same words under a new title: keep a blur until the new check answers, so nothing flashes.
+    const isSameText = checkedContent?.split("\n").pop() === content.split("\n").pop();
+    if (!isSameText || wasPlotArmorUserRevealed(container)) revealContainer(container, { skipReport: true });
     if (missedReport.container === container) clearMissedSpoilerButton();
     lastVerdicts.delete(container);
     container.removeAttribute(PROCESSED_ATTR);

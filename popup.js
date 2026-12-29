@@ -1,6 +1,9 @@
 const STORAGE_KEY = "protectedShows";
 const ACTIVE_SHOWS_KEY = "activeProtectedShows";
 const SHOW_THUMBNAILS_KEY = "showThumbnails";
+/** Which TMDB title each show is, so a retry or another computer does not pick a namesake. */
+const SHOW_TMDB_IDS_KEY = "showTmdbIds";
+const STORY_RETRIES_KEY = "storyRetries";
 const TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w92";
 /** Chrome outlines an image that has no picture, so titles without a poster get a clear one. */
 const NO_POSTER = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
@@ -22,10 +25,11 @@ let suggestions = [];
 let highlightedIndex = -1;
 let showThumbnails = {};
 let activeShowMap = {};
+let showTmdbIds = {};
+/** Shows whose story graph is missing: the background worker retries those with a `nextAt` */
+let storyRetries = {};
 /** Shows currently waiting on background keyword / graph sync */
 const pendingKeywordSync = new Set();
-/** Shows whose last story graph build failed */
-const failedKeywordSync = new Set();
 
 function debugLog(message, payload) {
   if (!DEBUG) return;
@@ -78,6 +82,7 @@ function saveSyncState(shows) {
       {
         [STORAGE_KEY]: shows,
         [ACTIVE_SHOWS_KEY]: activeShowMap,
+        [SHOW_TMDB_IDS_KEY]: showTmdbIds,
       },
       resolve
     );
@@ -86,9 +91,10 @@ function saveSyncState(shows) {
 
 function loadSyncState() {
   return new Promise((resolve) => {
-    chrome.storage.sync.get([STORAGE_KEY, ACTIVE_SHOWS_KEY], (result) => {
+    chrome.storage.sync.get([STORAGE_KEY, ACTIVE_SHOWS_KEY, SHOW_TMDB_IDS_KEY], (result) => {
       const shows = result[STORAGE_KEY] || [];
       activeShowMap = result[ACTIVE_SHOWS_KEY] || {};
+      showTmdbIds = result[SHOW_TMDB_IDS_KEY] || {};
       resolve(shows);
     });
   });
@@ -163,9 +169,14 @@ function shieldToggleLabel(show, active) {
   return active ? `Hiding ${show} spoilers. Click to pause` : `${show} is paused. Click to turn on`;
 }
 
+function gaveUpOnStory(show) {
+  return isShowActive(show) && Boolean(storyRetries[show]) && !storyRetries[show].nextAt;
+}
+
 function statusText(show) {
   if (pendingKeywordSync.has(show)) return "reading the script…";
-  if (failedKeywordSync.has(show)) return "couldn't read the script. add it again to retry.";
+  const retry = isShowActive(show) && storyRetries[show];
+  if (retry) return retry.nextAt ? "script not ready. trying again soon." : "couldn't read the script. add it again to retry.";
   return `${refIdForShow(show)}${isShowActive(show) ? "" : " · paused"}`;
 }
 
@@ -198,6 +209,7 @@ function applyShieldState(show, active, { animate = false } = {}) {
   if (!input) return false;
 
   row.classList.toggle("show-paused", !active && !pendingKeywordSync.has(show));
+  row.classList.toggle("is-error", !pendingKeywordSync.has(show) && gaveUpOnStory(show));
   row.querySelector(".status").textContent = statusText(show);
   if (input.checked !== active) input.checked = active;
   input.setAttribute("aria-label", shieldToggleLabel(show, active));
@@ -279,7 +291,7 @@ function renderShows(shows) {
       li.setAttribute("aria-busy", "true");
       swInput.disabled = true;
       removeBtn.disabled = true;
-    } else if (failedKeywordSync.has(show)) {
+    } else if (gaveUpOnStory(show)) {
       li.classList.add("is-error");
     }
 
@@ -319,6 +331,17 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 chrome.storage.local.get(["protectionIssue"], (result) => {
   protectionIssue = result.protectionIssue || "";
   renderWarning();
+});
+
+chrome.storage.onChanged.addListener(async (changes, areaName) => {
+  if (areaName !== "local" || !changes[STORY_RETRIES_KEY]) return;
+  storyRetries = changes[STORY_RETRIES_KEY].newValue || {};
+  renderShows(await loadSyncState());
+});
+
+chrome.storage.local.get([STORY_RETRIES_KEY], async (result) => {
+  storyRetries = result[STORY_RETRIES_KEY] || {};
+  if (Object.keys(storyRetries).length) renderShows(await loadSyncState());
 });
 
 function requestKeywordRefresh(show, isRefresh = false, tmdbSelection = null) {
@@ -367,7 +390,10 @@ async function addShow(tmdbSel) {
   const shows = await loadSyncState();
   const exists = shows.some((item) => item.toLowerCase() === show.toLowerCase());
 
-  if (!exists) {
+  showTmdbIds[show] = { id: tmdbSel.id, mediaType: tmdbSel.mediaType };
+  if (exists) {
+    await saveSyncState(shows);
+  } else {
     const updatedShows = [...shows, show];
     activeShowMap[show] = true;
     if (tmdbSel?.posterPath) {
@@ -379,19 +405,14 @@ async function addShow(tmdbSel) {
 
   const currentShows = await loadSyncState();
   pendingKeywordSync.add(show);
-  failedKeywordSync.delete(show);
   renderShows(currentShows);
 
-  let syncFailed = false;
   try {
-    const result = await requestKeywordRefresh(show, exists, tmdbSel);
-    syncFailed = Boolean(result?.incomplete);
+    await requestKeywordRefresh(show, exists, tmdbSel);
   } catch (err) {
-    syncFailed = true;
     console.error("[Plot Armor popup] Story graph failed", err);
   } finally {
     pendingKeywordSync.delete(show);
-    if (syncFailed) failedKeywordSync.add(show);
     renderShows(await loadSyncState());
   }
 }
@@ -440,6 +461,7 @@ listEl.addEventListener("click", async (event) => {
   const shows = await loadSyncState();
   const updatedShows = shows.filter((showName) => showName !== showToRemove);
   delete activeShowMap[showToRemove];
+  delete showTmdbIds[showToRemove];
 
   if (showThumbnails[showToRemove]) {
     delete showThumbnails[showToRemove];
