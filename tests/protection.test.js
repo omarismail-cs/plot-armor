@@ -28,11 +28,20 @@ function openAiReply(graph) {
 
 const EXTENSION_URL = "chrome-extension://plot-armor/";
 
-/** `wiki()` returns the plot on a page called "Show", null for no page, or a response such as an error. */
+/** `wiki()` returns the plot on a page called "Show", null for no page, a response such as an error,
+ * or `{ pages: { title: text }, redirects, found }` for several pages and what a search finds. */
 function answerAsWikipedia(params, wiki) {
   const plot = wiki(params);
   if (plot?.status) return plot;
-  if (params.get("action") === "opensearch") return { ok: true, json: async () => ["", []] };
+  if (params.get("action") === "opensearch") return { ok: true, json: async () => ["", plot?.found || []] };
+  if (plot?.pages) {
+    const redirects = (plot.redirects || []).filter(({ from }) => params.get("titles").split("|").includes(from));
+    const titles = params.get("titles").split("|").map((title) => redirects.find(({ from }) => from === title)?.to || title);
+    const pages = [...new Set(titles)].map((title) =>
+      title in plot.pages ? { title, revisions: [{ slots: { main: { content: plot.pages[title] } } }] } : { title, missing: true }
+    );
+    return { ok: true, json: async () => ({ query: { redirects, pages } }) };
+  }
   const pages = params.get("titles").split("|").map((title) => {
     if (!plot || title !== "Show") return { title, missing: true };
     return { title, revisions: [{ slots: { main: { content: `Intro\n== Plot ==\n${plot}\n== Cast ==\nSome actors` } } }] };
@@ -98,6 +107,7 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
       if (url === `${EXTENSION_URL}.env`) return { ok: Boolean(env), text: async () => env };
       if (url === "https://reports.example/") return reports(JSON.parse(init.body).report, init);
       if (String(url).includes("wikipedia.org")) return answerAsWikipedia(new URL(url).searchParams, wiki);
+      if (details.isCutShort && String(url).includes("/season/")) return { ok: false, status: 503 };
       if (seasons && String(url).includes("api.themoviedb.org")) return { ok: true, json: async () => tv };
       return { ok: false, status: 404, text: async () => "" };
     },
@@ -407,6 +417,96 @@ test("the plot is read up to the next section, and a season is not read from a p
   assert.match(findPlotSection(wholeShow, 2), /Second/);
   assert.equal(findPlotSection(wholeShow, 3), null, "what critics said is not the plot");
   assert.equal((await fetchWikipediaPlots("Show", [null])).filter(Boolean).length, 1);
+});
+
+test("the right Wikipedia page is used for each kind of title", async () => {
+  let wiki;
+  const { findPlotSection, fetchWikipediaPlots } = loadBackground({ openAi: async () => serverError, wiki: () => wiki });
+  const section = (heading, text) => `== ${heading} ==\n${text} ${PLOT}\n`;
+  assert.match(findPlotSection(section("Synopsis", "Short.") + section("Episodes", "Long.")), /Long/);
+  assert.match(findPlotSection(`== Synopsis ==\nShort.\n== Episodes ==\n=== Season 2 ===\nSecond. ${PLOT}`, 2), /Second/);
+  assert.match(findPlotSection(`== Episodes ==\nTable\n${section("Plot", "Real.")}`), /Real/);
+
+  wiki = { pages: { "Fargo (TV series)": section("Plot", "Series."), "Fargo (film)": section("Plot", "Film."), Fargo: section("Plot", "City.") } };
+  assert.match((await fetchWikipediaPlots("Fargo", [null], { mediaType: "movie", movieYear: "1996" }))[0], /Film/);
+  assert.match((await fetchWikipediaPlots("Fargo", [null], { mediaType: "tv" }))[0], /Series/);
+
+  // Found by searching: every season, but no other show and no redirect to the whole show.
+  const long = (n) => `Show (British TV series) series ${n}`;
+  wiki = {
+    pages: { [long(1)]: section("Episodes", "One."), [long(2)]: section("Episodes", "Two."), "Show Boat season 3": section("Episodes", "Boat."), "Show (TV series)": section("Episodes", "All.") },
+    redirects: [{ from: "Show season 3", to: "Show (TV series)" }],
+    found: ["Show Boat season 3", "Show season 3", long(1), long(2)],
+  };
+  const plots = await fetchWikipediaPlots("Show", [1, 2, 3], { mediaType: "tv" });
+  assert.match(plots[0], /One/);
+  assert.match(plots[1], /Two/);
+  assert.equal(plots[2], null);
+});
+
+test("news the AI keeps failing on is paid for three times, until there is newer news", async () => {
+  const world = { plot: PLOT, graph: GOOD_GRAPH };
+  const { requests, look, characters } = await loadWithOldStory({ world });
+  world.plot = PLOT + "Then a newcomer called Nell arrives.";
+  world.answer = async () => httpError(400);
+  await look(24 * 7 + 1);
+  for (let day = 0; day < 5; day += 1) await look(25);
+  assert.equal(requests.length, 3);
+  world.plot += " And stays.";
+  delete world.answer;
+  world.graph = NEW_GRAPH;
+  await look(25);
+  assert.deepEqual(characters(), NEW_GRAPH.key_characters);
+});
+
+test("a missing credit does not use up the tries for news", async () => {
+  const world = { plot: PLOT, graph: GOOD_GRAPH };
+  const { look, characters } = await loadWithOldStory({ world });
+  world.plot = PLOT + "Then a newcomer called Nell arrives.";
+  world.answer = async () => httpError(401);
+  await look(24 * 7 + 1);
+  for (let day = 0; day < 4; day += 1) await look(25);
+  delete world.answer;
+  world.graph = NEW_GRAPH;
+  await look(25);
+  assert.deepEqual(characters(), NEW_GRAPH.key_characters);
+});
+
+test("half an answer from TMDB is not news", async () => {
+  const world = { plot: PLOT, graph: GOOD_GRAPH };
+  const details = {};
+  const { requests, look } = await loadWithOldStory({ world, details });
+  details.isCutShort = true;
+  await look(24 * 7 + 1);
+  details.isCutShort = false;
+  await look(2);
+  assert.equal(requests.length, 0);
+});
+
+test("one refusal by Wikipedia pauses every title, and a check keeps what another title just saved", async () => {
+  const world = { plot: PLOT, graph: GOOD_GRAPH };
+  const { bg, look } = await loadWithOldStory({ world });
+  bg.sync.protectedShows = ["Show", "Other"];
+  bg.sync.activeProtectedShows.Other = true;
+  bg.local.showContexts.Other = structuredClone(bg.local.showContexts.Show);
+  let asked = 0;
+  Object.defineProperty(world, "plot", { configurable: true, get: () => ((asked += 1), { ok: false, status: 503 }) });
+  await look(24 * 7 + 1);
+  assert.equal(asked, 1);
+  assert.equal(bg.local.storyChecks.Other.nextAt, bg.local.storyChecks.Show.nextAt);
+
+  bg.sync.protectedShows = ["Show"];
+  Object.defineProperty(world, "plot", {
+    get: () => {
+      bg.local.storyChecks.New = { source: "saved meanwhile" };
+      return PLOT;
+    },
+  });
+  await look(2);
+  assert.equal(bg.local.storyChecks.New.source, "saved meanwhile");
+  bg.sync.protectedShows = [];
+  await bg.sendMessage({ type: "SHOW_REMOVED", showName: "Show" });
+  assert.equal(bg.local.storyChecks.Show, undefined);
 });
 
 test("titles added before these checks existed are brought up to date once", async () => {
