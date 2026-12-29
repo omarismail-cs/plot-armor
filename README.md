@@ -18,9 +18,9 @@ A Chrome extension that blurs spoilers as you browse,<br />including posts that 
 <br />
 
 <div align="center">
-  <img src="./docs/plot-armor-blocking-demo.gif" width="420" alt="A spoiler being blurred on a page, then revealed with a click" />
+  <img src="./docs/demo.gif" width="640" alt="A feed with two Titanic spoilers hidden and one harmless post left alone. A click shows the first hidden post." />
   <br />
-  <sub>Matched content is blurred. Click to reveal it.</sub>
+  <sub>With a <em>Titanic</em> shield on. The third post never names the film. Click a hidden post to show it.</sub>
 </div>
 
 <br />
@@ -35,18 +35,26 @@ Plot Armor builds a story graph for each title you shield, covering its characte
 - Catches spoilers that mention a character or plot event without the title.
 - Local rules settle the obvious cases, such as casting news, box office talk or a named character's death, without an API call.
 - A twist from one title is not blurred under a shield for another title in the same franchise.
-- Each blurred block is revealed on its own with a click.
-- Works on Reddit posts and comments, X timelines, Wikipedia and article-style pages.
-- A "not a spoiler?" button on revealed blocks reports wrong blurs. The options page lists your reports and shows detection metrics.
+- Each hidden post says which title it would spoil, and is shown on its own with a click.
+- Works on Reddit posts and comments, X timelines, YouTube videos and comments, Wikipedia and article-style pages.
+- Report mistakes both ways: **not a spoiler?** on posts you reveal, and **this was a spoiler** on posts that got through.
 
 ## Demo
 
 <div align="center">
-  <img src="./docs/popup.png" height="400" alt="Popup with three shielded titles, one paused" />
+  <img src="./docs/popup.png" width="340" alt="Popup with three shielded titles, one paused" />
   &nbsp;&nbsp;
-  <img src="./docs/plot-armor-add-show.gif" height="400" alt="Searching TMDB and adding a show" />
+  <img src="./docs/add-title.gif" width="340" alt="Typing Titanic in the popup and picking it from the results" />
   <br />
-  <sub>The shield list with one title paused, and adding a title from a TMDB search.</sub>
+  <sub>The shield list with one title paused, and adding a title.</sub>
+</div>
+
+<br />
+
+<div align="center">
+  <img src="./docs/report-missed.png" width="560" alt="The this was a spoiler button beside a post's Share button" />
+  <br />
+  <sub>Point at any post for a shield icon. Click it if the post spoiled something.</sub>
 </div>
 
 ## How it works
@@ -74,33 +82,30 @@ The [developer guide](docs/DEVELOPER.md) covers the full pipeline, the rule list
 
 1. Clone this repo.
 2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and select the folder.
-3. Open the extension's **Options** page and add an [OpenAI API key](https://platform.openai.com/api-keys) and a [TMDB Read Access Token](https://www.themoviedb.org/settings/api).
-
-<div align="center">
-  <img src="./docs/api-key-page.png" width="420" alt="Options page with fields for the OpenAI key and TMDB token" />
-</div>
+3. Open the popup, click the settings icon in its top right corner, and add an [OpenAI API key](https://platform.openai.com/api-keys) and a [TMDB Read Access Token](https://www.themoviedb.org/settings/api).
 
 <details>
 <summary>Legacy <code>.env</code> setup</summary>
 <br />
 
-Copy [`.env.example`](.env.example) to `.env` (gitignored) to supply the OpenAI key, TMDB token and false-positive ingest settings from a file. Keys saved on the options page take priority.
+Copy [`.env.example`](.env.example) to `.env` (gitignored) to supply the OpenAI key, TMDB token and report server settings from a file. Keys saved on the settings page take priority. To collect reports in your own Supabase project, see [supabase/README.md](supabase/README.md).
 
 </details>
 
 ## Usage
 
-1. Open the popup and search for a title. Select a row from the suggestions, then click **Add**. The button stays disabled until a row is selected.
-2. Toggle shields per title, or use **pause all** and **enable all**.
-3. Browse as usual and click a blurred block to reveal it.
-4. If a block was blurred by mistake, click **not a spoiler?** on it after revealing.
+1. Open the popup, type a title and pick it from the results.
+2. Click the clapperboard to pause or resume a title, or use **pause all**.
+3. Browse as usual and click a hidden post to show it.
+4. If it was hidden by mistake, click **not a spoiler?** beside the post's own buttons.
+5. If a spoiler got through, point at the post and click its shield icon. Click again to undo.
 
-The options page shows how many checks were resolved by local rules, by the cache and by the LLM.
+The settings page holds your keys, lists your reports and shows how many posts needed the AI.
 
 <div align="center">
-  <img src="./docs/options-metrics.png" width="450" alt="Options page detection metrics panel" />
+  <img src="./docs/settings.png" width="560" alt="Settings page with keys, reports and activity" />
   <br />
-  <sub>Detection metrics (sample numbers).</sub>
+  <sub>The settings page (sample reports and numbers).</sub>
 </div>
 
 ## Development
@@ -109,21 +114,23 @@ There is no build step. The extension is plain JavaScript loaded unpacked.
 
 ```bash
 node tests/run-fixtures-cli.js
+node --test tests/protection.test.js
 ```
 
-This runs the fixture suite against the detection engine in a Node sandbox, with no browser and no API calls. Add `--live` to include the cases that need the LLM classifier.
+The first runs the fixture suite against the detection engine, the second checks that protection and reports are never silently lost. Both run in Node, with no browser and no API calls. Add `--live` to the first to include the cases that need the LLM classifier.
 
 ## Known limits
 
 - Titles can only be added from TMDB suggestions. There are no manual keyword lists.
 - You need your own OpenAI key and TMDB token.
-- Only text is checked. Spoilers in images, thumbnails and video are not detected.
+- Only text is checked. A thumbnail is hidden when its video title is a spoiler, but a spoiler that is only in the picture or video is not detected.
+- On YouTube, the desktop site is supported. The mobile site and suggestions inside the player are not.
 - A character who appears in several titles of a franchise can still cause a blur under the wrong one.
 - Changing the shield list re-scans the page, which can make existing blurs flash.
 
 ## Privacy
 
-When local rules can't decide, a snippet of the page text is sent to OpenAI for classification. API keys are stored in your browser and sent only to the API they belong to. False-positive reports leave your browser only if an ingest endpoint is configured.
+When local rules can't decide, a snippet of the page text is sent to OpenAI for classification. API keys are stored in your browser and sent only to the API they belong to. Reports are saved in your browser, and copied to a report server only if you configure one in `.env`.
 
 <div align="center">
   <br />
