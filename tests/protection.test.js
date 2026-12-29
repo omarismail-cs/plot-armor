@@ -204,11 +204,21 @@ test("a title without a story graph waits before its first try, in case it is ju
   assert.equal(minutesAway(retries().nextAt), 2);
 });
 
-test("a title the AI does not know is not asked about again", async () => {
-  const { requests, retries } = loadWithRetry({ openAi: async () => openAiReply({}) });
+test("a title without a story yet is asked about again a week later", async () => {
+  let graph = { key_characters: [], character_deaths: [] };
+  const { bg, requests, retries } = loadWithRetry({ openAi: async () => openAiReply(graph) });
   await wait(50);
   assert.equal(requests.length, 1);
-  assert.equal(retries().nextAt, null);
+  assert.equal(retries().isEmpty, true);
+  assert.equal(minutesAway(retries().nextAt), 7 * 24 * 60);
+  graph = GOOD_GRAPH;
+  for (const [hours, asked] of [[24, 1], [6 * 24 + 1, 2]]) {
+    bg.skipHours(hours);
+    await bg.sendMessage({ type: "SEMANTIC_CHECK", textToAnalyze: "a post about nothing much at all" });
+    await wait(50);
+    assert.equal(requests.length, asked);
+  }
+  assert.equal(retries(), undefined);
 });
 
 test("many posts at once start one retry", async () => {

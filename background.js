@@ -13,11 +13,13 @@ const UNREACHABLE_FAILURES_BEFORE_WARNING = 3;
 /** OpenAI refusing one post is usually about that post, so it takes 12 in a row to look like an outage. */
 const REFUSAL_WEIGHT = 0.25;
 
-/** Titles whose story graph is missing or incomplete: { attempts, nextAt }. `nextAt` is null once it stops trying. */
+/** Titles whose story graph is missing or incomplete: { attempts, nextAt, isEmpty }. `nextAt` is null once it stops trying. */
 const STORY_RETRIES_KEY = "storyRetries";
 const MINUTE_MS = 60 * 1000;
 /** Each retry can cost several AI calls, so there is one per entry and then no more. */
 const STORY_RETRY_DELAYS_MS = [10 * MINUTE_MS, 60 * MINUTE_MS, 6 * 60 * MINUTE_MS, 24 * 60 * MINUTE_MS];
+/** A film that is not out yet has no story. One small AI call a week finds out when it does. */
+const EMPTY_STORY_RETRY_MS = 7 * 24 * 60 * MINUTE_MS;
 /** These fail before anything is charged, so they do not use up a retry. */
 const FREE_STORY_FAILURES = ["no-key", "bad-key", "no-credit"];
 const NICKNAMES_RETRY_AT_KEY = "nicknamesRetryAt";
@@ -1725,8 +1727,9 @@ async function runStoryBuild(showName, tmdbSelection, build) {
     });
     const result = await handleShowAdded(showName, tmdbSelection, isCurrent);
     if (!result.incomplete) {
-      // An empty answer means the AI does not know this title. Asking again would not help.
-      await setRetry((attempts) => (result.isEmpty ? { attempts, nextAt: null } : null));
+      await setRetry(() =>
+        result.isEmpty ? { attempts: 0, nextAt: Date.now() + EMPTY_STORY_RETRY_MS, isEmpty: true } : null
+      );
     } else if (FREE_STORY_FAILURES.includes(result.issue)) {
       // With a new key it is already set to be tried again now.
       await setRetry(

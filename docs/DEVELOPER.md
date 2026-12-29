@@ -61,7 +61,7 @@ High-signal patterns can short-circuit to blur or hard-allow (e.g. relationship 
 - **X/Twitter:** full-card veil (backdrop) so media stays covered.
 - **Quote tweets:** quoted-card text merged into the snippet sent for classification.
 - **Prefetch:** larger intersection margin (~1400px) + eager queueing for near-viewport nodes.
-- **Reddit:** reveal is **per comment** on threads; feed posts target `shreddit-post` (the wrapping `<article data-post-id>` shell is ignored so the card is not evaluated twice). **not a spoiler?** on feed posts is placed in the action row beside Share when possible.
+- **Reddit:** reveal is **per comment** on threads; feed posts target `shreddit-post` (the wrapping `<article data-post-id>` shell is ignored so the card is not evaluated twice). **Not a spoiler?** on feed posts is placed in the action row beside Share when possible.
 - **YouTube:** video tiles, comments, and the watch page's title and description. YouTube reuses its nodes for new content, so they are blurred in place with CSS (never wrapped), rechecked when their text changes (`refreshChangedYouTubeContainers`), and reveals are remembered by text. Comments are checked with the video title as preceding context.
 - **Virtualized feeds (X):** removed nodes are cleaned up (unobserve + queue).
 - **Edge cases:** `image/*` documents and missing `document.head` handled without throwing; if `chrome.runtime` disappears after extension reload, scanning stops quietly for that tab (refresh after reload).
@@ -110,7 +110,7 @@ chrome.storage.local.set({ showContexts: {} });
 
 ## When the AI cannot answer
 
-- A missing or incomplete story graph is rebuilt while you browse: after 10 minutes, 1, 6 and 24 hours, then not again until you add the title again or change the OpenAI key. A missing or bad key and an empty account do not use up a try. Paused titles wait.
+- A missing or incomplete story graph is rebuilt while you browse: after 10 minutes, 1, 6 and 24 hours, then not again until you add the title again or change the OpenAI key. A missing or bad key and an empty account do not use up a try. Paused titles wait. A title with no story yet, such as a film that is not out, is asked about once a week (`isEmpty`).
 - OpenAI calls have a time limit and one retry (dropped connection, 429, 5xx). Keys are read on every call, so a new one works at once.
 - `reportJudgeHealth` stores the reason in `chrome.storage.local` as `protectionIssue` (`no-key`, `bad-key`, `no-credit`, `unreachable`), which shows a `!` badge and a warning in the popup. `unreachable` needs three failed posts in a row (counted in storage, since the service worker restarts). The next answer or a changed key clears it.
 - A verdict with `checkFailed` is not cached. The page marks the post `data-plot-armor-check-failed` and checks it again after 5 s, 30 s, then every 2 min, or as soon as the key changes or the issue clears. `no-key`, `bad-key` and `rejected` (OpenAI refused that one request) skip the timer.

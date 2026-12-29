@@ -322,14 +322,15 @@ const REPORT_BUTTON_CSS = `
     border-radius: 7px;
     color: var(--pa-fg);
     font: 500 12px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
-    text-transform: lowercase;
     white-space: nowrap;
     vertical-align: middle;
     cursor: pointer;
     pointer-events: auto;
     user-select: none;
+    --pa-open: 0.28s cubic-bezier(0.4, 0, 0.2, 1);
     animation: plot-armor-fade-in 0.15s ease;
-    transition: color 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease, transform 0.08s ease, opacity 0.2s ease;
+    transition: color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease, transform 0.12s ease,
+      opacity 0.2s ease, padding var(--pa-open), gap var(--pa-open);
   }
   .plot-armor-report-btn[data-pa-theme="dark"] {
     --pa-fg: #9aa0a6;
@@ -345,8 +346,17 @@ const REPORT_BUTTON_CSS = `
     height: 15px;
     color: var(--pa-icon);
   }
+  /* A grid, because its column can slide open to the exact width of the words. */
+  .plot-armor-report-btn-text {
+    display: inline-grid;
+    grid-template-columns: 1fr;
+    transition: grid-template-columns var(--pa-open), opacity 0.18s ease;
+  }
   .plot-armor-report-btn-text::after {
     content: attr(data-label);
+    min-width: 0;
+    overflow: hidden;
+    line-height: 20px;
   }
   .plot-armor-report-btn:is(:hover, .is-pointed),
   .plot-armor-report-btn:focus-visible,
@@ -383,9 +393,11 @@ const REPORT_BUTTON_CSS = `
   /* Only the icon until it is pointed at. */
   .plot-armor-report-btn--icon:not(:hover, .is-pointed, :focus-visible, .reported) {
     padding: 0 4px;
+    gap: 0;
   }
   .plot-armor-report-btn--icon:not(:hover, .is-pointed, :focus-visible, .reported) .plot-armor-report-btn-text {
-    display: none;
+    grid-template-columns: 0fr;
+    opacity: 0;
   }
 
   /* Out of the layout, so showing it moves nothing. Grows to the left. */
@@ -404,7 +416,8 @@ const REPORT_BUTTON_CSS = `
     from { opacity: 0; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .plot-armor-report-btn {
+    .plot-armor-report-btn,
+    .plot-armor-report-btn-text {
       animation: none;
       transition: none;
     }
@@ -494,7 +507,6 @@ function injectStyles() {
       color: #f3e7d6;
       font: 500 12px/1 ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
       letter-spacing: -0.01em;
-      text-transform: lowercase;
       white-space: nowrap;
       cursor: pointer;
       pointer-events: auto;

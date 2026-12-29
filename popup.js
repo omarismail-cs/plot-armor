@@ -199,11 +199,23 @@ function gaveUpOnStory(show) {
   return isShowActive(show) && Boolean(storyRetries[show]) && !storyRetries[show].nextAt;
 }
 
-function statusText(show) {
-  if (pendingKeywordSync.has(show)) return "reading the script…";
-  const retry = isShowActive(show) && storyRetries[show];
-  if (retry) return retry.nextAt ? "script not ready. trying again soon." : "couldn't read the script. add it again to retry.";
-  return `${refIdForShow(show)}${isShowActive(show) ? "" : " · paused"}`;
+/** `text` fits on one line, `hint` explains it when pointed at. */
+function showStatus(show) {
+  if (pendingKeywordSync.has(show)) return { text: "Getting story…" };
+  if (!isShowActive(show)) return { text: "Paused" };
+  const retry = storyRetries[show];
+  if (!retry) return { text: "On" };
+  if (!retry.nextAt) return { text: "Failed. Add it again.", hint: "Couldn't get this title's story. Add it again to retry." };
+  if (retry.isEmpty)
+    return { text: "No story yet", hint: "This title may not be out yet. Plot Armor checks again every week." };
+  return { text: "Story not ready yet", hint: "Plot Armor will try again soon." };
+}
+
+function fillStatus(element, show) {
+  const { text, hint = "" } = showStatus(show);
+  element.textContent = text;
+  element.title = hint;
+  element.dataset.ref = refIdForShow(show);
 }
 
 function updateListHead(shows) {
@@ -237,7 +249,7 @@ function applyShieldState(show, active, { animate = false } = {}) {
 
   row.classList.toggle("show-paused", !active && !pendingKeywordSync.has(show));
   row.classList.toggle("is-error", !pendingKeywordSync.has(show) && gaveUpOnStory(show));
-  row.querySelector(".status").textContent = statusText(show);
+  fillStatus(row.querySelector(".status"), show);
   if (input.checked !== active) input.checked = active;
   input.setAttribute("aria-label", shieldToggleLabel(show, active));
   input.parentElement.title = shieldToggleLabel(show, active);
@@ -290,7 +302,7 @@ function renderShows(shows) {
     const statusLine = document.createElement("span");
     statusLine.className = "status";
     statusLine.setAttribute("aria-live", "polite");
-    statusLine.textContent = statusText(show);
+    fillStatus(statusLine, show);
 
     meta.append(titleEl, statusLine);
 

@@ -37,7 +37,7 @@ Plot Armor builds a story graph for each title you shield, covering its characte
 - A twist from one title is not blurred under a shield for another title in the same franchise.
 - Each hidden post says which title it would spoil, and is shown on its own with a click.
 - Works on Reddit posts and comments, X timelines, YouTube videos and comments, Wikipedia and article-style pages.
-- Report mistakes both ways: **not a spoiler?** on posts you reveal, and **this was a spoiler** on posts that got through.
+- Report mistakes both ways: **Not a spoiler?** on posts you reveal, and **This was a spoiler** on posts that got through.
 
 ## Demo
 
@@ -95,9 +95,9 @@ Copy [`.env.example`](.env.example) to `.env` (gitignored) to supply the OpenAI 
 ## Usage
 
 1. Open the popup, type a title and pick it from the results.
-2. Click the clapperboard to pause or resume a title, or use **enable all** and **pause all**.
+2. Click the clapperboard to pause or resume a title, or use **Enable all** and **Pause all**.
 3. Browse as usual and click a hidden post to show it.
-4. If it was hidden by mistake, click **not a spoiler?** beside the post's own buttons.
+4. If it was hidden by mistake, click **Not a spoiler?** beside the post's own buttons.
 5. If a spoiler got through, point at the post and click its shield icon. Click again to undo.
 
 The settings page holds your keys, lists your reports and shows how many posts needed the AI.
