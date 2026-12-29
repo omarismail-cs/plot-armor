@@ -295,6 +295,9 @@ function buildCandidateSelector() {
   return "article, [role='article']";
 }
 
+/** The stripes of a VHS label, as in the popup. */
+const TAPE_STRIPES = "linear-gradient(90deg, #ffc857 20%, #ff9e3d 0 40%, #ff7a4d 0 60%, #ff5e7e 0 80%, #d94f6c 0)";
+
 /**
  * The report buttons. Shared by the page and Reddit's shadow roots. Labels are drawn with
  * CSS from data-label, so they never become part of the post text that gets checked.
@@ -304,9 +307,9 @@ const REPORT_BUTTON_CSS = `
     all: initial;
     --pa-fg: #5c6670;
     --pa-strong: #14171a;
-    --pa-hover: rgba(201, 103, 15, 0.16);
-    --pa-press: rgba(201, 103, 15, 0.3);
     --pa-icon: #c9670f;
+    --pa-tape: #1c1714;
+    --pa-tape-edge: inset 0 0 0 1px rgba(255, 220, 180, 0.18);
     /* Above the link that covers a whole Reddit post, like Reddit's own buttons. */
     position: relative;
     z-index: 2;
@@ -319,9 +322,9 @@ const REPORT_BUTTON_CSS = `
     margin: 0 4px;
     padding: 0 8px;
     gap: 5px;
-    border-radius: 7px;
+    border-radius: 6px;
     color: var(--pa-fg);
-    font: 500 12px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+    font: 600 12px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
     white-space: nowrap;
     vertical-align: middle;
     cursor: pointer;
@@ -335,8 +338,6 @@ const REPORT_BUTTON_CSS = `
   .plot-armor-report-btn[data-pa-theme="dark"] {
     --pa-fg: #9aa0a6;
     --pa-strong: #f1f1f1;
-    --pa-hover: rgba(255, 158, 61, 0.2);
-    --pa-press: rgba(255, 158, 61, 0.36);
     --pa-icon: #ff9e3d;
   }
   .plot-armor-report-btn svg {
@@ -358,18 +359,32 @@ const REPORT_BUTTON_CSS = `
     overflow: hidden;
     line-height: 20px;
   }
-  .plot-armor-report-btn:is(:hover, .is-pointed),
-  .plot-armor-report-btn:focus-visible,
   .plot-armor-report-btn.reported {
     color: var(--pa-strong);
   }
-  .plot-armor-report-btn:is(:hover, .is-pointed) {
-    background-color: var(--pa-hover);
-    box-shadow: inset 0 0 0 1px var(--pa-icon);
+  /* Pointed at, it turns into a tape label and the stripes run in along the bottom. */
+  .plot-armor-report-btn::before,
+  .plot-armor-report-btn--tip .plot-armor-report-btn-text::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: ${TAPE_STRIPES} left bottom / 0 3px no-repeat;
+    pointer-events: none;
+    transition: background-size var(--pa-open);
+  }
+  .plot-armor-report-btn:is(:hover, .is-pointed, :focus-visible) {
+    --pa-icon: #ffc857;
+    color: #f3e7d6;
+    background-color: var(--pa-tape);
+    box-shadow: var(--pa-tape-edge);
+  }
+  .plot-armor-report-btn:is(:hover, .is-pointed, :focus-visible):not(.plot-armor-report-btn--tip)::before,
+  .plot-armor-report-btn--tip:is(:hover, .is-pointed, :focus-visible, .reported) .plot-armor-report-btn-text::before {
+    background-size: 100% 3px;
   }
   .plot-armor-report-btn:active,
   .plot-armor-report-btn.reporting {
-    background-color: var(--pa-press);
     transform: scale(0.95);
   }
   .plot-armor-report-btn:focus-visible {
@@ -406,10 +421,9 @@ const REPORT_BUTTON_CSS = `
     right: 0;
     margin: 0;
     z-index: 5;
-    background-color: var(--pa-bg);
   }
-  .plot-armor-report-btn--float:is(:hover, .is-pointed) {
-    background: linear-gradient(var(--pa-hover), var(--pa-hover)), var(--pa-bg);
+  .plot-armor-report-btn--float:not(:hover, .is-pointed, :focus-visible) {
+    background-color: var(--pa-bg);
   }
 
   /* Always just the icon, with the words in a bubble above it. For rows without room, as on X. */
@@ -423,10 +437,11 @@ const REPORT_BUTTON_CSS = `
     right: 0;
     bottom: calc(100% + 5px);
     width: max-content;
-    padding: 2px 8px;
-    border-radius: 7px;
-    background: linear-gradient(var(--pa-hover), var(--pa-hover)), var(--pa-bg);
-    box-shadow: inset 0 0 0 1px var(--pa-icon);
+    padding: 3px 9px 5px;
+    border-radius: 6px;
+    color: #f3e7d6;
+    background: var(--pa-tape);
+    box-shadow: var(--pa-tape-edge);
     pointer-events: none;
     transition: opacity 0.18s ease, transform var(--pa-open);
   }
@@ -437,7 +452,7 @@ const REPORT_BUTTON_CSS = `
 
   /* The size of Reddit's own icons in a comment's row. */
   .plot-armor-report-btn--comment {
-    height: 32px;
+    height: 28px;
     margin: 0;
   }
   .plot-armor-report-btn--comment svg {
@@ -450,7 +465,9 @@ const REPORT_BUTTON_CSS = `
   }
   @media (prefers-reduced-motion: reduce) {
     .plot-armor-report-btn,
-    .plot-armor-report-btn-text {
+    .plot-armor-report-btn::before,
+    .plot-armor-report-btn-text,
+    .plot-armor-report-btn-text::before {
       animation: none;
       transition: none;
     }
@@ -529,36 +546,27 @@ function injectStyles() {
       box-sizing: border-box;
       display: inline-flex;
       align-items: center;
-      gap: 8px;
       height: 32px;
       max-width: calc(100% - 8px);
-      padding: 3px 12px 0;
       overflow: hidden;
-      border-radius: 8px;
-      background: rgba(16, 12, 10, 0.95);
-      box-shadow: inset 0 0 0 1px rgba(255, 220, 180, 0.16);
+      border-radius: 6px;
+      background: #1c1714;
+      box-shadow: 0 0 0 1px rgba(255, 220, 180, 0.18), 0 3px 10px rgba(0, 0, 0, 0.3);
       color: #f3e7d6;
-      font: 500 12px/1 ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
-      letter-spacing: -0.01em;
+      font: 600 13px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
       white-space: nowrap;
       cursor: pointer;
       pointer-events: auto;
       user-select: none;
-      transition: background-color 0.12s ease;
     }
 
-    /* The tape stripe from the popup. */
+    /* Made to look like the label of a VHS tape: stripes, title, play key. */
     .${OVERLAY_CLASS}::before {
       content: "";
-      position: absolute;
-      inset: 0 0 auto;
-      height: 3px;
-      background: linear-gradient(90deg, #ffc857 20%, #ff9e3d 0 40%, #ff7a4d 0 60%, #ff5e7e 0 80%, #d94f6c 0);
-    }
-
-    .${OVERLAY_CLASS}:hover,
-    .${BLUR_CLASS}:hover > .${OVERLAY_CLASS} {
-      background: rgb(36, 28, 23);
+      flex: none;
+      align-self: stretch;
+      width: 20px;
+      background: ${TAPE_STRIPES};
     }
 
     .${OVERLAY_CLASS}:focus-visible {
@@ -566,16 +574,9 @@ function injectStyles() {
       outline-offset: 2px;
     }
 
-    .${OVERLAY_CLASS} svg {
-      display: block;
-      flex: none;
-      width: 14px;
-      height: 14px;
-      color: #ff9e3d;
-    }
-
     .plot-armor-overlay-text {
       min-width: 0;
+      padding: 0 12px;
       overflow: hidden;
       text-overflow: ellipsis;
       line-height: 1.4;
@@ -588,9 +589,36 @@ function injectStyles() {
 
     .plot-armor-overlay-cta {
       flex: none;
+      display: flex;
+      align-items: center;
+      align-self: stretch;
+      gap: 6px;
+      padding: 0 12px;
+      background: #f3e7d6;
+      color: #1c1714;
       line-height: 1.4;
-      font-weight: 600;
-      color: #ff9e3d;
+      transition: background-color 0.12s ease;
+    }
+
+    .plot-armor-overlay-cta::before {
+      content: "";
+      border: solid transparent;
+      border-width: 5px 0 5px 8px;
+      border-left-color: currentColor;
+    }
+
+    .${OVERLAY_CLASS}:hover .plot-armor-overlay-cta,
+    .${BLUR_CLASS}:hover > .${OVERLAY_CLASS} .plot-armor-overlay-cta {
+      background: #ffc857;
+    }
+
+    /* Video tiles can be as narrow as a phone's half screen: leave the room to the title. */
+    :is(${YOUTUBE_CARD_SELECTOR}) > .${OVERLAY_CLASS}::before {
+      width: 12px;
+    }
+
+    :is(${YOUTUBE_CARD_SELECTOR}) > .${OVERLAY_CLASS} > span {
+      padding: 0 8px;
     }
 
     ${REPORT_BUTTON_CSS}
@@ -1627,7 +1655,7 @@ function blurContainer(container, meta = {}) {
   ctaEl.className = "plot-armor-overlay-cta";
   ctaEl.dataset.label = "Show";
 
-  overlay.append(buildShieldIcon(), textEl, ctaEl);
+  overlay.append(textEl, ctaEl);
   // Store meta on the element so revealContainer can attach the report button after reveal.
   logical.dataset.paShow = meta.matchedShow || "";
   logical.dataset.paReason = meta.reason || "";

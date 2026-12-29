@@ -135,58 +135,22 @@ function loadThumbnails() {
   });
 }
 
-let clapperPatternSeq = 0;
+let clapperSeq = 0;
 
-/**
- * The arm has square bottom corners and the body square top corners, so at rest
- * the two outlines meet as one straight seam instead of crossing arcs. Rounding
- * only happens on the outer edges, which keeps the closed board reading as a
- * single rounded slate. Hinge sits at 4,11 — the shared origin for the pattern,
- * the arm rotation, and the pivot dot.
- */
-const CLAPPER_ARM_PATH = "M4 11V7.8A1.8 1.8 0 0 1 5.8 6h18.4A1.8 1.8 0 0 1 26 7.8V11z";
-const CLAPPER_BODY_PATH = "M4 11h22v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z";
-
+/** A slate with a play mark. Its arm carries the tape stripes, coloured while the shield is on. */
 function clapperboardToggleUi() {
-  const uid = ++clapperPatternSeq;
-  const stripeId = `pa-stripes-${uid}`;
-  const armClipId = `pa-arm-clip-${uid}`;
+  const armClipId = `pa-arm-clip-${++clapperSeq}`;
+  const stripes = [0, 1, 2, 3, 4].map((i) => `<path d="M${1 + i * 5.4} 11.4l3.2-6.4h3l-3.2 6.4z" />`).join("");
   const wrap = document.createElement("span");
   wrap.className = "pa-clapper-ui";
   wrap.innerHTML = `
-    <svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true" focusable="false">
-      <defs>
-        <pattern
-          id="${stripeId}"
-          patternUnits="userSpaceOnUse"
-          width="3.2"
-          height="3.2"
-          patternTransform="rotate(-45 4 11)"
-        >
-          <rect width="1.6" height="3.2" fill="currentColor" />
-        </pattern>
-        <clipPath id="${armClipId}">
-          <path d="${CLAPPER_ARM_PATH}" />
-        </clipPath>
-      </defs>
+    <svg viewBox="0 0 30 30" fill="currentColor" aria-hidden="true" focusable="false">
+      <clipPath id="${armClipId}"><rect x="4" y="5.4" width="22" height="5" rx="1.4" /></clipPath>
       <g class="pa-clapper-body">
-        <path class="pa-clapper-body-fill" d="${CLAPPER_BODY_PATH}" fill="currentColor" stroke="none" />
-        <path d="${CLAPPER_BODY_PATH}" />
+        <path d="M4 11.6h22v10.6a2.2 2.2 0 0 1-2.2 2.2H6.2A2.2 2.2 0 0 1 4 22.2z" />
+        <path class="pa-clapper-play" d="M13 14.9v6l5-3z" />
       </g>
-      <g class="pa-clapper-arm">
-        <path d="${CLAPPER_ARM_PATH}" fill="currentColor" fill-opacity="0.16" stroke="none" />
-        <rect
-          x="4"
-          y="6"
-          width="22"
-          height="5"
-          fill="url(#${stripeId})"
-          stroke="none"
-          clip-path="url(#${armClipId})"
-        />
-        <path d="${CLAPPER_ARM_PATH}" />
-      </g>
-      <circle cx="4" cy="11" r="1.1" fill="currentColor" stroke="none" />
+      <g class="pa-clapper-arm"><g clip-path="url(#${armClipId})">${stripes}</g></g>
     </svg>`;
   return wrap;
 }
