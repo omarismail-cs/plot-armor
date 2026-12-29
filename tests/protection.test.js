@@ -525,6 +525,24 @@ test("a report the server refuses does not block the next one", async () => {
   assert.deepEqual(sent, ["bad", "good"]);
 });
 
+test("a report deleted while others are being sent is not sent", async () => {
+  const sent = [];
+  const bg = loadBackground({
+    env: REPORT_ENV,
+    local: { false_positives: ["one", "two"].map((id) => ({ id, text: id, timestamp: new Date().toISOString() })) },
+    reports: async (report) => {
+      sent.push(report.text);
+      await wait(40);
+      return { ok: true };
+    },
+  });
+  await wait(20);
+  await bg.sendMessage({ type: "DELETE_REPORTS", list: "false_positives", ids: ["two"] });
+  await wait(80);
+  assert.deepEqual(sent, ["one"]);
+  assert.deepEqual(bg.local.false_positives.map((report) => [report.id, report.sent]), [["one", true]]);
+});
+
 test("a missed spoiler is saved with the titles that were on, and can be undone before it is sent", async () => {
   const sent = [];
   const bg = loadBackground({
@@ -541,14 +559,14 @@ test("a missed spoiler is saved with the titles that were on, and can be undone 
   assert.deepEqual([...bg.local.missed_spoilers[0].activeShows], ["A"]);
   assert.equal(bg.local.missed_spoilers.length, 2, "two quick reports are both kept");
 
-  await bg.sendMessage({ type: "UNDO_MISSED_SPOILER", id: first.data.id });
+  await bg.sendMessage({ type: "DELETE_REPORTS", list: "missed_spoilers", ids: [first.data.id] });
   assert.deepEqual(bg.local.missed_spoilers.map((report) => report.id), [second.data.id]);
   assert.equal(sent.length, 0);
 
   bg.local.missed_spoilers[0].timestamp = new Date(Date.now() - 11 * 60 * 1000).toISOString();
   await bg.sendMessage({ type: "REPORT_FALSE_POSITIVE", text: "later" });
   await wait(20);
-  assert.deepEqual(sent.map((report) => [report.text, report.kind]), [
+  assert.deepEqual(sent.map((report) => [report.text, report.kind]).sort(), [
     ["later", "not-a-spoiler"],
     ["two", "missed-spoiler"],
   ]);

@@ -164,7 +164,6 @@ If `runPlotArmorFixtures is not defined`, the worker restarted — paste the scr
 - No non-TMDB / manual keyword blocking in the popup yet.
 - Default LLM escalation increases cost and latency vs a stricter local-only gate.
 - `resetAndReevaluate` on storage changes may **reveal all blurs** before re-scan — brief flash on some sites.
-- X report chip placement depends on English Grok `aria-label`.
 - Context quality depends on TMDB/Wikipedia/OpenAI behavior.
 
 ## Near-term priorities

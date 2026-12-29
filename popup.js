@@ -209,6 +209,7 @@ function applyShieldState(show, active, { animate = false } = {}) {
 function removeIconSvg() {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("width", "14");
   svg.setAttribute("height", "14");
   svg.setAttribute("viewBox", "0 0 24 24");
@@ -484,6 +485,7 @@ function renderSuggestions(results) {
   if (!results.length) {
     const note = document.createElement("li");
     note.className = "suggestion-note";
+    note.setAttribute("role", "status");
     note.textContent = "No titles found";
     suggestionsEl.appendChild(note);
     return;

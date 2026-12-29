@@ -2495,11 +2495,13 @@ function updateReportList(key, change) {
 /** Returns false when it should be tried again later. */
 async function sendReport(report, { url, key }) {
   try {
-    const response = await fetch(url, {
+    const extensionVersion = chrome.runtime.getManifest?.()?.version || "";
+    const request = {
       method: "POST",
       headers: { "Content-Type": "application/json", ...(key && { "x-plot-armor-ingest-key": key }) },
-      body: JSON.stringify({ report: { ...report, extensionVersion: chrome.runtime.getManifest?.()?.version || "" } }),
-    });
+      body: JSON.stringify({ report: { ...report, extensionVersion } }),
+    };
+    const response = await fetchWithTimeout(url, request, LOOKUP_TIMEOUT_MS);
     // 400 and 413 mean this report itself is refused, so sending it again is pointless.
     if (response.ok || response.status === 400 || response.status === 413) return true;
     console.warn(`${LOG_PREFIX} report not accepted: HTTP ${response.status}`);
@@ -2524,8 +2526,12 @@ async function sendWaitingReports() {
     [FALSE_POSITIVES_KEY, "not-a-spoiler", 0],
     [MISSED_SPOILERS_KEY, "missed-spoiler", MISSED_REPORT_HOLD_MS],
   ]) {
-    for (const report of local[listKey] || []) {
-      if (report.sent || Date.now() - Date.parse(report.timestamp) < holdMs) continue;
+    for (const { id } of local[listKey] || []) {
+      // Read again each time: it may have been undone or deleted while the last one was being sent.
+      await reportListUpdate;
+      const latest = await chrome.storage.local.get([listKey]);
+      const report = (latest[listKey] || []).find((saved) => saved.id === id);
+      if (!report || report.sent || Date.now() - Date.parse(report.timestamp) < holdMs) continue;
       if (!(await sendReport({ ...report, kind }, target))) {
         await chrome.storage.local.set({ [REPORT_RETRY_AT_KEY]: Date.now() + REPORT_RETRY_DELAY_MS });
         return;
@@ -2540,9 +2546,11 @@ async function sendWaitingReports() {
 let reportSending = Promise.resolve();
 /** One run at a time, so no report is sent twice. */
 function queueReportSending() {
+  acquireServiceWorkerKeepAlive();
   reportSending = reportSending
     .then(sendWaitingReports)
-    .catch((error) => console.warn(`${LOG_PREFIX} could not send reports`, normalizeUnknownError(error)));
+    .catch((error) => console.warn(`${LOG_PREFIX} could not send reports`, normalizeUnknownError(error)))
+    .finally(releaseServiceWorkerKeepAlive);
 }
 // Also when this worker starts, to catch up on reports that were waiting.
 queueReportSending();
@@ -2617,8 +2625,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       queueReportSending();
       return { id: report.id };
     }
-    if (type === "UNDO_MISSED_SPOILER") {
-      await updateReportList(MISSED_SPOILERS_KEY, (list) => list.filter((report) => report.id !== message?.id));
+    if (type === "DELETE_REPORTS" && [FALSE_POSITIVES_KEY, MISSED_SPOILERS_KEY].includes(message?.list)) {
+      const ids = [].concat(message.ids);
+      await updateReportList(message.list, (list) => list.filter((report) => !ids.includes(report.id)));
       return {};
     }
     throw new Error("Unsupported message type");

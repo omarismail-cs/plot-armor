@@ -1,6 +1,6 @@
 # Plot Armor → Supabase false-positive ingest
 
-When a user clicks **“not a spoiler?”**, the extension POSTs the report to a Supabase Edge Function, which inserts a row in `false_positive_reports`.
+When a user clicks **“not a spoiler?”** or **“this was a spoiler”**, the extension POSTs the report to a Supabase Edge Function, which inserts a row in `false_positive_reports`.
 
 **Secrets stay out of git.** Ingest URL + key live only in your local **`.env`** (gitignored). Copy from [`.env.example`](../.env.example).
 

@@ -29,7 +29,7 @@ const YOUTUBE_CARD_SELECTOR = [
   "ytd-playlist-panel-video-renderer",
   "ytd-reel-item-renderer",
 ].join(", ");
-const YOUTUBE_WATCH_TITLE_SELECTOR = "ytd-watch-metadata div#title:has(> h1)";
+const YOUTUBE_WATCH_TITLE_SELECTOR = "ytd-watch-metadata div#title";
 const YOUTUBE_WATCH_DESCRIPTION_SELECTOR = "ytd-watch-metadata #bottom-row > #description";
 
 /** App / tool surfaces — not “scroll other people’s posts”. */
@@ -208,8 +208,8 @@ const queuedContainers = new WeakSet();
 const userRevealedKeys = new Set();
 /** The last answer for each post, kept so a "this was a spoiler" report can say what went wrong. */
 const lastVerdicts = new WeakMap();
-/** YouTube only: the text each node was checked with, to notice when YouTube puts a new video in it. */
-const youtubeCheckedText = new WeakMap();
+/** YouTube only: what each node held when it was checked, to notice when YouTube puts something new in it. */
+const youtubeCheckedContent = new WeakMap();
 const plotArmorRevealNodes = new WeakMap();
 const evaluationGeneration = new WeakMap();
 const pendingRedditReportSessions = new WeakMap();
@@ -251,7 +251,14 @@ function cleanupRemovedSubtree(root) {
   toClean.forEach((el) => cleanupObservedContainer(el));
 }
 
+let candidateSelector = "";
+/** The site cannot change while the page is open, and this runs on every page change. */
 function getCandidateSelector() {
+  candidateSelector = candidateSelector || buildCandidateSelector();
+  return candidateSelector;
+}
+
+function buildCandidateSelector() {
   if (isRedditHost()) {
     return [
       "shreddit-post",
@@ -583,7 +590,14 @@ function getPlotArmorBlurSurface(container) {
 
 function resolvePlotArmorContainer(el) {
   if (!(el instanceof Element)) return el;
-  if (isYouTubeHost()) return el.closest(YOUTUBE_COMMENT_SELECTOR) || el;
+  if (isYouTubeHost()) {
+    // Tiles can hold other tiles: only the outer one is checked, so it stands for everything inside.
+    let outer = el;
+    for (let hit = el.closest(getCandidateSelector()); hit; hit = hit.parentElement?.closest(getCandidateSelector())) {
+      outer = hit;
+    }
+    return outer;
+  }
   if (isRedditCommentContainer(el)) return el;
   const commentRoot = el.closest(REDDIT_COMMENT_SELECTOR);
   if (commentRoot instanceof Element && findRedditCommentBody(commentRoot) === el) {
@@ -1010,6 +1024,8 @@ function showNotSpoilerButton(container, meta) {
 
 /** The one "This was a spoiler" button on the page, on the post being pointed at. */
 let missedReport = { container: null, button: null };
+/** Reports are sent after 10 minutes (MISSED_REPORT_HOLD_MS in background.js) and cannot be undone then. */
+const MISSED_REPORT_UNDO_MS = 9 * 60 * 1000;
 /** Posts already reported as missed, so the report can be taken back. */
 const missedReportIds = new WeakMap();
 
@@ -1032,9 +1048,10 @@ function showMissedSpoilerButton(container) {
   const text = extractContainerText(container);
   const button = createReportButton("This was a spoiler");
   button.classList.add("plot-armor-report-btn--icon");
+  const canUndo = (reported) => Date.now() - reported.savedAt < MISSED_REPORT_UNDO_MS;
   const render = () => {
-    const isReported = missedReportIds.get(container)?.text === text;
-    if (isReported) setReportButtonState(button, "Saved · Undo", "reported");
+    const reported = missedReportIds.get(container);
+    if (reported?.text === text) setReportButtonState(button, canUndo(reported) ? "Saved · Undo" : "Saved", "reported");
     else setReportButtonState(button, "This was a spoiler");
   };
   render();
@@ -1042,10 +1059,14 @@ function showMissedSpoilerButton(container) {
   onReportButtonClick(button, () => {
     const reported = missedReportIds.get(container);
     const isUndo = reported?.text === text;
+    if (isUndo && !canUndo(reported)) {
+      render();
+      return;
+    }
     const { reason = "", source = "", matchedShow = "", confidence = null } = lastVerdicts.get(container) || {};
     setReportButtonState(button, isUndo ? "Removing…" : "Saving…", "reporting");
     const message = isUndo
-      ? { type: "UNDO_MISSED_SPOILER", id: reported.id }
+      ? { type: "DELETE_REPORTS", list: "missed_spoilers", ids: [reported.id] }
       : {
           type: "REPORT_MISSED_SPOILER",
           text: text.slice(0, 500),
@@ -1060,7 +1081,7 @@ function showMissedSpoilerButton(container) {
       .then((response) => {
         if (!response?.ok) throw new Error(response?.error || "no reply");
         if (isUndo) missedReportIds.delete(container);
-        else missedReportIds.set(container, { id: response.data.id, text });
+        else missedReportIds.set(container, { id: response.data.id, text, savedAt: Date.now() });
         render();
       })
       .catch(() => setReportButtonState(button, "Couldn't save", "reported", "reported-error"));
@@ -1075,7 +1096,8 @@ function setupMissedSpoilerButton() {
     if (observersStopped || !(event.target instanceof Element)) return;
     const hit = event.target.closest(candidateSelector);
     const container = hit ? resolvePlotArmorContainer(hit) : null;
-    if (container === missedReport.container && missedReport.button?.isConnected) return;
+    // Also when it found no place: trying again on every move would be slow.
+    if (container && container === missedReport.container) return;
     clearMissedSpoilerButton();
     if (container && canReportMissedSpoiler(container)) showMissedSpoilerButton(container);
   };
@@ -1105,8 +1127,8 @@ function redditPermalinkPath(permalink) {
 /** Names a post that the page may rebuild or reuse, so a reveal is remembered for the right one. */
 function getRevealKey(container) {
   if (isYouTubeHost()) {
-    const text = extractContainerText(resolvePlotArmorContainer(container));
-    return text ? `yt:${text}` : null;
+    const logical = resolvePlotArmorContainer(container);
+    return extractContainerText(logical) ? `yt:${getYouTubeContent(logical)}` : null;
   }
   return getRedditRevealKey(container);
 }
@@ -1518,6 +1540,11 @@ function extractYouTubeText(container) {
   return textOf("#description-inline-expander, ytd-text-inline-expander");
 }
 
+/** A comment's text with its video's title: the same words can be a spoiler under another video. */
+function getYouTubeContent(container) {
+  return `${getPrecedingContext(container)}\n${extractYouTubeText(container)}`;
+}
+
 function extractContainerText(container) {
   if (isYouTubeHost()) return extractYouTubeText(container);
   if (!isRedditHost()) {
@@ -1633,6 +1660,7 @@ async function evaluateContainer(container) {
   if (!(container instanceof Element)) return;
   const logical = resolvePlotArmorContainer(container);
   if (logical.getAttribute(PROCESSED_ATTR) === "1") return;
+  if (isYouTubeHost()) youtubeCheckedContent.set(logical, getYouTubeContent(logical));
   if (wasPlotArmorUserRevealed(logical)) {
     logical.setAttribute(PROCESSED_ATTR, "1");
     return;
@@ -1649,7 +1677,6 @@ async function evaluateContainer(container) {
   let minLengthForContainer = isRedditComment || isYouTubeComment ? 20 : MIN_TEXT_LENGTH;
   // Video titles are short: "Ned Stark dies" is enough to spoil.
   if (isYouTubeHost() && !isYouTubeComment) minLengthForContainer = 8;
-  if (isYouTubeHost()) youtubeCheckedText.set(logical, textToAnalyze);
 
   if (!textToAnalyze || textToAnalyze.length < minLengthForContainer) {
     // X hydrates tweet copy after mount; a first paint under MIN_TEXT_LENGTH used to mark
@@ -1844,8 +1871,8 @@ function observeContainer(container) {
 
 function shouldSkipContainer(container) {
   if (!(container instanceof Element)) return true;
-  // The YouTube list already names exact elements. A tile inside a tile is covered by the outer one.
-  if (isYouTubeHost()) return Boolean(container.parentElement?.closest(YOUTUBE_CARD_SELECTOR));
+  // The YouTube list already names exact elements.
+  if (isYouTubeHost()) return resolvePlotArmorContainer(container) !== container;
   if (container.closest(EXCLUDE_SELECTOR)) return true;
 
   const className = (container.className || "").toString().toLowerCase();
@@ -1929,10 +1956,15 @@ function refreshChangedYouTubeContainers() {
   const changed = Array.from(changedYouTubeContainers);
   changedYouTubeContainers.clear();
   if (observersStopped) return;
+  // Comments and the description are checked together with the video's title.
+  if (changed.some((container) => container.matches(YOUTUBE_WATCH_TITLE_SELECTOR))) {
+    changed.push(...document.querySelectorAll(`${YOUTUBE_COMMENT_SELECTOR}, ${YOUTUBE_WATCH_DESCRIPTION_SELECTOR}`));
+  }
   changed.forEach((container) => {
     if (!container.isConnected || !observedContainers.has(container)) return;
-    const checked = youtubeCheckedText.get(container);
-    if (checked === undefined || checked === extractContainerText(container)) return;
+    const content = getYouTubeContent(container);
+    if (youtubeCheckedContent.get(container) === content) return;
+    youtubeCheckedContent.set(container, content);
     invalidateContainerEvaluations(container);
     revealContainer(container, { skipReport: true });
     if (missedReport.container === container) clearMissedSpoilerButton();
@@ -1945,17 +1977,16 @@ function refreshChangedYouTubeContainers() {
 
 function noteYouTubeChange(node) {
   const element = node instanceof Element ? node : node.parentElement;
-  const container = element?.closest(getCandidateSelector());
-  if (!container) return;
-  changedYouTubeContainers.add(container);
+  if (!element?.closest(getCandidateSelector())) return;
+  changedYouTubeContainers.add(resolvePlotArmorContainer(element));
   if (youtubeRefreshTimer == null) youtubeRefreshTimer = setTimeout(refreshChangedYouTubeContainers, DEBOUNCE_MS);
 }
 
 const mutationObserver = new MutationObserver((mutations) => {
   if (observersStopped) return;
-  const onYouTube = isYouTubeHost();
+  // The player alone changes the same few nodes many times a second.
+  if (isYouTubeHost()) new Set(mutations.map((mutation) => mutation.target)).forEach(noteYouTubeChange);
   mutations.forEach((mutation) => {
-    if (onYouTube) noteYouTubeChange(mutation.target);
     mutation.removedNodes.forEach((node) => {
       if (node.nodeType === Node.ELEMENT_NODE) {
         cleanupRemovedSubtree(node);

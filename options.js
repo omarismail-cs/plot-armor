@@ -106,6 +106,13 @@ function textButton(label, onClick) {
   return button;
 }
 
+/** Through background.js, which may be adding to or sending from the same list. */
+async function deleteReports(list) {
+  const ids = list.map((report) => report.id);
+  const response = await chrome.runtime.sendMessage({ type: "DELETE_REPORTS", list: shownList, ids }).catch(() => null);
+  if (!response?.ok) showStatus(byId("reportsStatus"), "Couldn't delete. Please try again.", true);
+}
+
 function buildReportItem(report) {
   const item = document.createElement("li");
   item.className = "report";
@@ -146,10 +153,7 @@ function buildReportItem(report) {
         button.textContent = "Copy";
       }, 1500);
     }),
-    textButton("Delete", () => {
-      const key = shownList;
-      return chrome.storage.local.set({ [key]: reports[key].filter((other) => other.id !== report.id) });
-    })
+    textButton("Delete", () => deleteReports([report]))
   );
 
   item.append(text, details);
@@ -191,7 +195,7 @@ byId("exportReportsBtn").addEventListener("click", () => {
   anchor.href = url;
   anchor.download = `plot-armor-reports-${new Date().toISOString().slice(0, 10)}.json`;
   anchor.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
 byId("clearReportsBtn").addEventListener("click", () => {
@@ -200,7 +204,7 @@ byId("clearReportsBtn").addEventListener("click", () => {
   byId("clearReportsConfirm").hidden = false;
 });
 byId("clearReportsCancelBtn").addEventListener("click", renderReports);
-byId("clearReportsOkBtn").addEventListener("click", () => chrome.storage.local.set({ [shownList]: [] }));
+byId("clearReportsOkBtn").addEventListener("click", () => deleteReports(reports[shownList]));
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "local") return;
@@ -237,7 +241,7 @@ function renderMetrics(m) {
       number.textContent = typeof value === "number" ? value.toLocaleString() : value;
       const name = document.createElement("dt");
       name.textContent = label;
-      box.append(number, name);
+      box.append(name, number);
       return box;
     })
   );

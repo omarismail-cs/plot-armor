@@ -302,6 +302,8 @@
       }
 
       .stats div {
+        display: flex;
+        flex-direction: column-reverse;
         padding: 14px;
         border-radius: var(--radius);
         background: var(--surface);
@@ -390,6 +392,7 @@
           <div class="row">
             <button type="button" id="exportReportsBtn" class="text-btn">Export all reports</button>
             <button type="button" id="clearReportsBtn" class="text-btn">Delete this list</button>
+            <span id="reportsStatus" class="status" role="status"></span>
           </div>
           <div class="row" id="clearReportsConfirm" hidden>
             <span id="clearReportsText"></span>
