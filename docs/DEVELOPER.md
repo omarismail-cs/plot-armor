@@ -92,7 +92,7 @@ The content script runs inside websites, so the background worker does not trust
 ## Popup / storage model
 
 - **Sync:** `disabledSites`, `protectedShows`, `activeProtectedShows`, `showTmdbIds` (paused titles are skipped by the background check).
-- **Local:** `showContexts`, `storyRetries`, `nicknamesRetryAt`, `showThumbnails`, `evalCache`, `false_positives`, `missed_spoilers`.
+- **Local:** `showContexts`, `storyRetries`, `storyChecks`, `nicknamesRetryAt`, `showThumbnails`, `evalCache`, `false_positives`, `missed_spoilers`.
 - Adds require a TMDB suggestion row (id + media type); free-text titles are not accepted.
 
 ## Debug checklist
@@ -123,6 +123,13 @@ chrome.storage.local.set({ evalCache: {} });
 ```js
 chrome.storage.local.set({ showContexts: {} });
 ```
+
+## Keeping story graphs up to date
+
+- `refreshOldStory` looks at one title at a time while you browse: every 7 days, a day after the next episode or release, or every 90 days once a title ended more than 30 days ago. TMDB and Wikipedia are free; the AI is asked only when their text changed (`storyChecks`: `source`, `texts`, `nextAt`).
+- The old graph stays when Wikipedia does not answer, returns fewer texts than last time, or the rebuild fails.
+- Wikipedia refuses after a few quick requests (429). `askWikipedia` sends one at a time and waits as long as it is told to, up to 60 s. A refusal is not treated as a missing page.
+- Plots come from the season's own page, then from its part of the show's main page, then from a search. Only the first 5 seasons are learned.
 
 ## When the AI cannot answer
 

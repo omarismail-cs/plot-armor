@@ -28,8 +28,20 @@ function openAiReply(graph) {
 
 const EXTENSION_URL = "chrome-extension://plot-armor/";
 
+/** `wiki()` returns the plot on a page called "Show", null for no page, or a response such as an error. */
+function answerAsWikipedia(params, wiki) {
+  const plot = wiki(params);
+  if (plot?.status) return plot;
+  if (params.get("action") === "opensearch") return { ok: true, json: async () => ["", []] };
+  const pages = params.get("titles").split("|").map((title) => {
+    if (!plot || title !== "Show") return { title, missing: true };
+    return { title, revisions: [{ slots: { main: { content: `Intro\n== Plot ==\n${plot}\n== Cast ==\nSome actors` } } }] };
+  });
+  return { ok: true, json: async () => ({ query: { pages } }) };
+}
+
 /** `openAi(body)` returns the response for each OpenAI call; `seasons` makes TMDB describe a TV show. */
-function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", reports, slowRead = {}, fullStorage = {}, nicknames = async () => ({}), otherSites = {} }) {
+function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", reports, slowRead = {}, fullStorage = {}, nicknames = async () => ({}), otherSites = {}, wiki = () => null, details = {} }) {
   for (const key of ["OPENAI_API_KEY", "TMDB_READ_ACCESS_TOKEN"]) if (!(key in local)) local[key] = "test";
   let writes = 0;
   let badge = "";
@@ -69,6 +81,7 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
     },
   });
   const tv = {
+    ...details,
     id: 1,
     name: "Show",
     seasons: Array.from({ length: seasons }, (_, i) => ({ season_number: i + 1 })),
@@ -84,6 +97,7 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
       }
       if (url === `${EXTENSION_URL}.env`) return { ok: Boolean(env), text: async () => env };
       if (url === "https://reports.example/") return reports(JSON.parse(init.body).report, init);
+      if (String(url).includes("wikipedia.org")) return answerAsWikipedia(new URL(url).searchParams, wiki);
       if (seasons && String(url).includes("api.themoviedb.org")) return { ok: true, json: async () => tv };
       return { ok: false, status: 404, text: async () => "" };
     },
@@ -93,6 +107,7 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
     clearInterval,
     crypto,
     URL,
+    URLSearchParams,
     AbortSignal,
     chrome: {
       action: { setBadgeText: ({ text }) => (badge = text), setBadgeBackgroundColor() {} },
@@ -128,7 +143,7 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
   };
   vm.createContext(sandbox);
   vm.runInContext("{ const now = Date.now; globalThis.skippedMs = 0; Date.now = () => now() + skippedMs; }", sandbox);
-  vm.runInContext(`${readSource("background.js")};globalThis.api = { handleShowAdded, handleShowRemoved, handleSemanticCheck };`, sandbox);
+  vm.runInContext(`${readSource("background.js")};globalThis.api = { handleShowAdded, handleShowRemoved, handleSemanticCheck, findPlotSection, fetchWikipediaPlots };`, sandbox);
   return {
     ...sandbox.api,
     local,
@@ -296,6 +311,141 @@ test("removing a title during its retry leaves nothing behind", async () => {
   await bg.sendMessage({ type: "SHOW_REMOVED", showName: "Show" });
   await wait(100);
   assert.equal(retries(), undefined);
+  assert.equal(bg.local.showContexts.Show, undefined);
+});
+
+const PLOT = "The heroes meet in the city and prepare for the long fight that is coming to all of them. ".repeat(3);
+const NEW_GRAPH = { key_characters: ["Newcomer Nell"], character_deaths: ["Newcomer Nell is killed by a falling star."] };
+
+/** A title whose story graph was made from PLOT and is due for another look. `world` is what Wikipedia and the AI say now. */
+async function loadWithOldStory({ world, details, seasons = 1, isLegacy = false }) {
+  const requests = [];
+  const bg = loadBackground({
+    sync: { protectedShows: ["Show"], activeProtectedShows: { Show: true }, showTmdbIds: { Show: { id: 7, mediaType: "tv" } } },
+    seasons,
+    details,
+    wiki: () => world.plot,
+    openAi: async () => {
+      requests.push(1);
+      return world.answer ? world.answer() : openAiReply(world.graph);
+    },
+  });
+  await bg.sendMessage({ type: "SHOW_ADDED", showName: "Show", tmdbSelection: { id: 7, mediaType: "tv" } });
+  await wait(20);
+  if (isLegacy) delete bg.local.storyChecks;
+  requests.length = 0;
+  const look = async (hours) => {
+    bg.skipHours(hours);
+    await bg.sendMessage({ type: "SEMANTIC_CHECK", textToAnalyze: "a post about nothing much at all" });
+    await wait(60);
+  };
+  return { bg, requests, look, characters: () => [...bg.local.showContexts.Show.key_characters] };
+}
+
+test("a title learns new episodes a week later, and pays only if there is something new", async () => {
+  const world = { plot: PLOT, graph: GOOD_GRAPH };
+  const { requests, look, characters } = await loadWithOldStory({ world });
+  world.graph = NEW_GRAPH;
+  await look(24 * 7 + 1);
+  assert.equal(requests.length, 0, "nothing new, so no AI");
+  world.plot = PLOT + "Then a newcomer called Nell arrives.";
+  await look(24 * 6);
+  assert.equal(requests.length, 0, "not due yet");
+  await look(25);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(characters(), NEW_GRAPH.key_characters);
+  await look(24 * 7 + 1);
+  assert.equal(requests.length, 1, "learned once");
+});
+
+test("a lookup that finds less, or an AI that fails, keeps the old story and tries again a day later", async () => {
+  const world = { plot: PLOT, graph: GOOD_GRAPH };
+  const { bg, requests, look, characters } = await loadWithOldStory({ world });
+  world.graph = NEW_GRAPH;
+  world.plot = null;
+  await look(24 * 7 + 1);
+  assert.equal(requests.length, 0);
+  assert.equal(minutesAway(bg.local.storyChecks.Show.nextAt - 24 * 7 * 3_600_000 - 3_600_000), 24 * 60);
+  world.plot = PLOT + "Then a newcomer called Nell arrives.";
+  world.answer = async () => httpError(400);
+  await look(25);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(characters(), GOOD_GRAPH.key_characters);
+  await look(2);
+  assert.equal(requests.length, 1, "not again at once");
+  delete world.answer;
+  await look(25);
+  assert.deepEqual(characters(), NEW_GRAPH.key_characters);
+});
+
+test("Wikipedia asking to slow down is waited for, and is never taken for a missing page", async () => {
+  const slowDown = (seconds) => ({ ok: false, status: 429, headers: { get: () => String(seconds) } });
+  const world = { plot: PLOT, graph: GOOD_GRAPH };
+  const { bg, requests, look, characters } = await loadWithOldStory({ world });
+  world.graph = NEW_GRAPH;
+  const news = PLOT + "Then a newcomer called Nell arrives.";
+  world.plot = slowDown(300);
+  await look(24 * 7 + 1);
+  assert.equal(requests.length, 0);
+  let refusals = 1;
+  Object.defineProperty(world, "plot", { get: () => (refusals-- > 0 ? slowDown(0.02) : news) });
+  await look(2);
+  await wait(100);
+  assert.deepEqual(characters(), NEW_GRAPH.key_characters, "tried again an hour later, and waited its turn");
+  assert.ok(bg.local.storyChecks.Show.source);
+});
+
+test("the plot is read up to the next section, and a season is not read from a page about the whole show", async () => {
+  const { findPlotSection, fetchWikipediaPlots } = loadBackground({ openAi: async () => serverError, wiki: () => PLOT });
+  const page = `Intro\n== Plot ==\n${PLOT}\n=== Ending ===\nThe end arrives.\n== Cast ==\nSome actors`;
+  assert.match(findPlotSection(page), /The end arrives/);
+  assert.doesNotMatch(findPlotSection(page), /Some actors/);
+  assert.equal(findPlotSection(`== Cast ==\n${PLOT}`), null);
+  assert.deepEqual([...(await fetchWikipediaPlots("Show", [1, 2]))], [null, null]);
+  const wholeShow = `== Episodes ==\nTable\n=== Season 1 (2022) ===\n${PLOT}\n=== Season 2 ===\nSecond. ${PLOT}\n== Reception ==\n=== Season 3 ===\n${PLOT}`;
+  assert.doesNotMatch(findPlotSection(wholeShow, 1), /Second/);
+  assert.match(findPlotSection(wholeShow, 2), /Second/);
+  assert.equal(findPlotSection(wholeShow, 3), null, "what critics said is not the plot");
+  assert.equal((await fetchWikipediaPlots("Show", [null])).filter(Boolean).length, 1);
+});
+
+test("titles added before these checks existed are brought up to date once", async () => {
+  const world = { plot: PLOT, graph: GOOD_GRAPH };
+  const { requests, look, characters } = await loadWithOldStory({ world, isLegacy: true });
+  world.graph = NEW_GRAPH;
+  await look(24 * 7 + 1);
+  assert.deepEqual(characters(), NEW_GRAPH.key_characters);
+  await look(24 * 7 + 1);
+  assert.equal(requests.length, 1);
+});
+
+test("how soon a title is looked at again depends on whether it can still change", async () => {
+  const day = (days) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+  const cases = [
+    [{ status: "Returning Series", last_air_date: day(-400) }, 7, 7],
+    [{ status: "Returning Series", last_air_date: day(-4), next_episode_to_air: { air_date: day(3) } }, 3, 4],
+    [{ status: "Ended", last_air_date: day(-2) }, 7, 7],
+    [{ status: "Ended", last_air_date: day(-400) }, 90, 90],
+  ];
+  for (const [details, atLeast, atMost] of cases) {
+    const { bg } = await loadWithOldStory({ world: { plot: PLOT, graph: GOOD_GRAPH }, details });
+    const days = (bg.local.storyChecks.Show.nextAt - Date.now()) / 86_400_000;
+    assert.ok(days > atLeast - 0.01 && days <= atMost, `${JSON.stringify(details)}: ${days}`);
+  }
+});
+
+test("a title removed while its news is being learned stays removed", async () => {
+  const world = { plot: PLOT, graph: GOOD_GRAPH };
+  const { bg, look } = await loadWithOldStory({ world });
+  world.plot += "Then a newcomer called Nell arrives.";
+  world.answer = async () => {
+    await wait(100);
+    return openAiReply(NEW_GRAPH);
+  };
+  await look(24 * 7 + 1);
+  bg.sync.protectedShows = [];
+  await bg.sendMessage({ type: "SHOW_REMOVED", showName: "Show" });
+  await wait(150);
   assert.equal(bg.local.showContexts.Show, undefined);
 });
 
@@ -1262,6 +1412,7 @@ function loadPage(count, host = "news.example", sitesOff = [], { breakChannel = 
     },
     clearTimeout,
     URL,
+    URLSearchParams,
     location: { hostname: host, pathname: "/", href: `https://${host}/` },
     window: { innerHeight: 800, addEventListener: (type, listener) => (windowEvents[type] = listener) },
     history: {},
