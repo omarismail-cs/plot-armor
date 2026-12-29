@@ -423,10 +423,6 @@
         fill: var(--surface);
       }
 
-      .pa-clapper-arm path {
-        transition: fill var(--dur) var(--ease);
-      }
-
       /* Paused: the arm accelerates into the clap instead of easing out. */
       .pa-clapper-input:not(:checked) + .pa-clapper-ui .pa-clapper-arm {
         transform: rotate(0deg);
@@ -440,27 +436,7 @@
       }
 
       .pa-clapper-input:checked + .pa-clapper-ui {
-        color: var(--foreground);
-      }
-
-      .pa-clapper-input:checked + .pa-clapper-ui .pa-clapper-arm path:nth-child(1) {
-        fill: #ffc857;
-      }
-
-      .pa-clapper-input:checked + .pa-clapper-ui .pa-clapper-arm path:nth-child(2) {
-        fill: #ff9e3d;
-      }
-
-      .pa-clapper-input:checked + .pa-clapper-ui .pa-clapper-arm path:nth-child(3) {
-        fill: #ff7a4d;
-      }
-
-      .pa-clapper-input:checked + .pa-clapper-ui .pa-clapper-arm path:nth-child(4) {
-        fill: #ff5e7e;
-      }
-
-      .pa-clapper-input:checked + .pa-clapper-ui .pa-clapper-arm path:nth-child(5) {
-        fill: #d94f6c;
+        color: var(--primary);
       }
 
       .toggle-btn:hover .pa-clapper-input:not(:checked):not(:disabled) + .pa-clapper-ui {

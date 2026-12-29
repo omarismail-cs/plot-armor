@@ -137,7 +137,7 @@ function loadThumbnails() {
 
 let clapperSeq = 0;
 
-/** A slate with a play mark. Its arm carries the tape stripes, coloured while the shield is on. */
+/** A slate with a play mark and a striped arm: open while the shield is on, shut while it is paused. */
 function clapperboardToggleUi() {
   const armClipId = `pa-arm-clip-${++clapperSeq}`;
   const stripes = [0, 1, 2, 3, 4].map((i) => `<path d="M${1 + i * 5.4} 11.4l3.2-6.4h3l-3.2 6.4z" />`).join("");
