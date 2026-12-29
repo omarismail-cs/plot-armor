@@ -226,6 +226,8 @@ function renderReports() {
     tabButtons[key].setAttribute("aria-pressed", String(key === shownList));
   });
   const shown = reports[shownList];
+  // The focused button is about to go away.
+  const losesFocus = ["clearReportsConfirm", "reportsList"].some((id) => byId(id).contains(document.activeElement));
   byId("exportReportsBtn").disabled = REPORT_KEYS.every((key) => !reports[key].length);
   byId("clearReportsBtn").disabled = !shown.length;
   byId("clearReportsConfirm").hidden = true;
@@ -233,6 +235,7 @@ function renderReports() {
   byId("reportsEmptyTitle").textContent = REPORT_LISTS[shownList].emptyTitle;
   byId("reportsEmptyHint").textContent = REPORT_LISTS[shownList].emptyHint;
   byId("reportsList").replaceChildren(...[...shown].reverse().map(buildReportItem));
+  if (losesFocus) tabButtons[shownList].focus({ preventScroll: true });
 }
 
 function setReports(values) {
