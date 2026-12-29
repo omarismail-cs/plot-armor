@@ -1,318 +1,287 @@
 // Options page script for Plot Armor
 
-const FALSE_POSITIVES_KEY = "false_positives";
+/** The two report lists: spoilers that got through, and posts that were hidden by mistake. */
+const REPORT_LISTS = {
+  missed_spoilers: {
+    tab: "Got through",
+    empty: "Nothing here yet. Point at a post with a spoiler that wasn't hidden and click its shield icon.",
+  },
+  false_positives: {
+    tab: "Hidden by mistake",
+    empty: "Nothing here yet. After you show a hidden post, click “Not a spoiler?” if it should not have been hidden.",
+  },
+};
+const REPORT_KEYS = Object.keys(REPORT_LISTS);
 
-const form = document.getElementById("optionsForm");
-const openaiKeyInput = document.getElementById("openaiKey");
-const tmdbTokenInput = document.getElementById("tmdbToken");
-const clearBtn = document.getElementById("clearBtn");
-const statusDiv = document.getElementById("status");
-const reportsCountEl = document.getElementById("reportsCount");
-const reportsEmptyEl = document.getElementById("reportsEmpty");
-const reportsListEl = document.getElementById("reportsList");
-const exportReportsBtn = document.getElementById("exportReportsBtn");
-const clearReportsBtn = document.getElementById("clearReportsBtn");
-const clearReportsConfirmEl = document.getElementById("clearReportsConfirm");
-const clearReportsConfirmCountEl = document.getElementById("clearReportsConfirmCount");
-const clearReportsCancelBtn = document.getElementById("clearReportsCancelBtn");
-const clearReportsOkBtn = document.getElementById("clearReportsOkBtn");
-const metricsSummaryEl = document.getElementById("metricsSummary");
-const copyMetricsBtn = document.getElementById("copyMetricsBtn");
-const resetMetricsBtn = document.getElementById("resetMetricsBtn");
+const byId = (id) => document.getElementById(id);
+const openaiKeyInput = byId("openaiKey");
+const tmdbTokenInput = byId("tmdbToken");
+const tabButtons = { missed_spoilers: byId("missedTab"), false_positives: byId("wrongTab") };
+
+let reports = Object.fromEntries(REPORT_KEYS.map((key) => [key, []]));
+let shownList = REPORT_KEYS[0];
+
+const statusTimers = new WeakMap();
+function showStatus(element, message, isError = false) {
+  element.textContent = message;
+  element.classList.toggle("error", isError);
+  clearTimeout(statusTimers.get(element));
+  statusTimers.set(
+    element,
+    setTimeout(() => {
+      element.textContent = "";
+    }, 4000)
+  );
+}
+
+// --- Keys ---
 
 async function loadSavedKeys() {
   try {
-    const result = await chrome.storage.local.get([
-      "OPENAI_API_KEY",
-      "TMDB_READ_ACCESS_TOKEN",
-    ]);
-
-    if (result.OPENAI_API_KEY) openaiKeyInput.value = result.OPENAI_API_KEY;
-    if (result.TMDB_READ_ACCESS_TOKEN) tmdbTokenInput.value = result.TMDB_READ_ACCESS_TOKEN;
+    const saved = await chrome.storage.local.get(["OPENAI_API_KEY", "TMDB_READ_ACCESS_TOKEN"]);
+    openaiKeyInput.value = saved.OPENAI_API_KEY || "";
+    tmdbTokenInput.value = saved.TMDB_READ_ACCESS_TOKEN || "";
   } catch (error) {
     console.error("Error loading saved keys:", error);
   }
 }
 
-function showStatus(message, isError = false) {
-  statusDiv.textContent = message;
-  statusDiv.className = `status ${isError ? "error" : "success"} show`;
-
-  setTimeout(() => {
-    statusDiv.classList.remove("show");
-  }, 3000);
-}
-
-function loadFalsePositives() {
-  return new Promise((resolve) => {
-    chrome.storage.local.get([FALSE_POSITIVES_KEY], (result) => {
-      const list = Array.isArray(result[FALSE_POSITIVES_KEY]) ? result[FALSE_POSITIVES_KEY] : [];
-      resolve(list);
-    });
-  });
-}
-
-function saveFalsePositives(list) {
-  return new Promise((resolve) => {
-    chrome.storage.local.set({ [FALSE_POSITIVES_KEY]: list }, resolve);
-  });
-}
-
-function formatReportTime(iso) {
-  if (!iso) return "—";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return String(iso);
-  return date.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
-
-function hostLabelFromUrl(url) {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch (_) {
-    return "";
-  }
-}
-
-function hideClearReportsConfirm() {
-  clearReportsConfirmEl?.classList.add("hidden");
-}
-
-function showClearReportsConfirm(count) {
-  if (clearReportsConfirmCountEl) clearReportsConfirmCountEl.textContent = String(count);
-  clearReportsConfirmEl?.classList.remove("hidden");
-}
-
-function reportTag(text, { isReason = false } = {}) {
-  const tag = document.createElement("span");
-  tag.className = isReason ? "report-tag report-tag--reason" : "report-tag";
-  tag.textContent = text;
-  if (isReason) tag.title = text;
-  return tag;
-}
-
-function renderReports(reports) {
-  const items = [...reports].reverse();
-  const count = items.length;
-
-  if (reportsCountEl) {
-    reportsCountEl.textContent = count === 1 ? "1 report" : `${count} reports`;
-  }
-
-  if (exportReportsBtn) exportReportsBtn.disabled = count === 0;
-  if (clearReportsBtn) clearReportsBtn.disabled = count === 0;
-
-  if (!reportsListEl || !reportsEmptyEl) return;
-
-  reportsListEl.innerHTML = "";
-
-  if (!count) {
-    reportsEmptyEl.classList.remove("hidden");
-    hideClearReportsConfirm();
-    return;
-  }
-
-  reportsEmptyEl.classList.add("hidden");
-
-  items.forEach((report) => {
-    const li = document.createElement("li");
-    li.className = "report-card";
-
-    const header = document.createElement("div");
-    header.className = "report-card-header";
-
-    const showEl = document.createElement("h3");
-    showEl.className = "report-show";
-    showEl.textContent = report.show || "Unknown show";
-    showEl.title = report.show || "";
-
-    const timeEl = document.createElement("span");
-    timeEl.className = "report-time";
-    timeEl.textContent = formatReportTime(report.timestamp);
-
-    header.append(showEl, timeEl);
-
-    const meta = document.createElement("div");
-    meta.className = "report-meta";
-
-    if (report.reason) meta.appendChild(reportTag(report.reason, { isReason: true }));
-    if (report.source) meta.appendChild(reportTag(report.source));
-    if (typeof report.confidence === "number") {
-      meta.appendChild(reportTag(`${(report.confidence * 100).toFixed(0)}% conf`));
-    }
-    if (report.detectorVersion) meta.appendChild(reportTag(report.detectorVersion));
-    const host = hostLabelFromUrl(report.url);
-    if (host) meta.appendChild(reportTag(host));
-
-    const snippet = document.createElement("p");
-    snippet.className = "report-snippet";
-    snippet.textContent = report.text || "(no snippet)";
-
-    li.appendChild(header);
-    if (meta.childNodes.length) li.appendChild(meta);
-    li.appendChild(snippet);
-
-    if (report.url) {
-      const link = document.createElement("a");
-      link.className = "report-link";
-      link.href = report.url;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.textContent = report.url;
-      link.title = report.url;
-      li.appendChild(link);
-    }
-
-    const copyBtn = document.createElement("button");
-    copyBtn.type = "button";
-    copyBtn.className = "report-copy-btn";
-    copyBtn.textContent = "copy json";
-    copyBtn.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
-        copyBtn.textContent = "copied";
-      } catch (_) {
-        copyBtn.textContent = "copy failed";
-      }
-      setTimeout(() => {
-        copyBtn.textContent = "copy json";
-      }, 1200);
-    });
-    li.appendChild(copyBtn);
-    reportsListEl.appendChild(li);
-  });
-}
-
-form.addEventListener("submit", async (e) => {
-  e.preventDefault();
-
-  const openaiKey = openaiKeyInput.value.trim();
-  const tmdbToken = tmdbTokenInput.value.trim();
-
-  if (!openaiKey && !tmdbToken) {
-    showStatus("Please enter at least one API key", true);
+byId("optionsForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const status = byId("status");
+  const values = {};
+  if (openaiKeyInput.value.trim()) values.OPENAI_API_KEY = openaiKeyInput.value.trim();
+  if (tmdbTokenInput.value.trim()) values.TMDB_READ_ACCESS_TOKEN = tmdbTokenInput.value.trim();
+  if (!Object.keys(values).length) {
+    showStatus(status, "Enter at least one key.", true);
     return;
   }
 
   try {
-    const dataToSave = {};
-    if (openaiKey) dataToSave.OPENAI_API_KEY = openaiKey;
-    if (tmdbToken) dataToSave.TMDB_READ_ACCESS_TOKEN = tmdbToken;
-
-    await chrome.storage.local.set(dataToSave);
-    showStatus("✓ Settings saved successfully!");
+    await chrome.storage.local.set(values);
+    showStatus(status, "Saved");
   } catch (error) {
     console.error("Error saving keys:", error);
-    showStatus("Failed to save settings. Please try again.", true);
+    showStatus(status, "Couldn't save. Please try again.", true);
   }
 });
 
-clearBtn.addEventListener("click", async () => {
-  if (!confirm("Clear all saved API keys?")) return;
-
+byId("clearBtn").addEventListener("click", async () => {
+  if (!confirm("Remove both saved keys?")) return;
+  const status = byId("status");
   try {
     await chrome.storage.local.remove(["OPENAI_API_KEY", "TMDB_READ_ACCESS_TOKEN"]);
     openaiKeyInput.value = "";
     tmdbTokenInput.value = "";
-    showStatus("✓ Settings cleared");
+    showStatus(status, "Keys removed");
   } catch (error) {
     console.error("Error clearing keys:", error);
-    showStatus("Failed to clear keys. Please try again.", true);
+    showStatus(status, "Couldn't remove the keys. Please try again.", true);
   }
 });
 
-exportReportsBtn?.addEventListener("click", async () => {
-  const reports = await loadFalsePositives();
-  if (!reports.length) return;
+// --- Reports ---
+
+function formatReportTime(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+function parseWebUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return /^https?:$/.test(parsed.protocol) ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function textButton(label, onClick) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "text-btn";
+  button.textContent = label;
+  button.addEventListener("click", () => onClick(button));
+  return button;
+}
+
+function buildReportItem(report) {
+  const item = document.createElement("li");
+  item.className = "report";
+
+  const text = document.createElement("p");
+  text.textContent = report.text || "(no text)";
+
+  const details = document.createElement("div");
+  details.className = "row report-details";
+  // A missed spoiler has no matched title, so list the ones that were on.
+  const title = report.show || (report.activeShows || []).join(", ");
+  if (title) {
+    const strong = document.createElement("strong");
+    strong.textContent = title;
+    details.append(strong);
+  }
+  const url = parseWebUrl(report.url);
+  if (url) {
+    const link = document.createElement("a");
+    link.href = url.href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = url.hostname.replace(/^www\./, "");
+    link.title = report.url;
+    details.append(link);
+  }
+  const time = document.createElement("span");
+  time.textContent = formatReportTime(report.timestamp);
+  details.append(
+    time,
+    textButton("Copy", async (button) => {
+      const isCopied = await navigator.clipboard.writeText(JSON.stringify(report, null, 2)).then(
+        () => true,
+        () => false
+      );
+      button.textContent = isCopied ? "Copied" : "Couldn't copy";
+      setTimeout(() => {
+        button.textContent = "Copy";
+      }, 1500);
+    }),
+    textButton("Delete", () => {
+      const key = shownList;
+      return chrome.storage.local.set({ [key]: reports[key].filter((other) => other.id !== report.id) });
+    })
+  );
+
+  item.append(text, details);
+  return item;
+}
+
+function renderReports() {
+  REPORT_KEYS.forEach((key) => {
+    tabButtons[key].textContent = `${REPORT_LISTS[key].tab} (${reports[key].length})`;
+    tabButtons[key].setAttribute("aria-pressed", String(key === shownList));
+  });
+  const shown = reports[shownList];
+  byId("exportReportsBtn").disabled = REPORT_KEYS.every((key) => !reports[key].length);
+  byId("clearReportsBtn").disabled = !shown.length;
+  byId("clearReportsConfirm").hidden = true;
+  byId("reportsEmpty").hidden = shown.length > 0;
+  byId("reportsEmpty").textContent = REPORT_LISTS[shownList].empty;
+  byId("reportsList").replaceChildren(...[...shown].reverse().map(buildReportItem));
+}
+
+function setReports(values) {
+  REPORT_KEYS.forEach((key) => {
+    if (key in values) reports[key] = Array.isArray(values[key]) ? values[key] : [];
+  });
+  renderReports();
+}
+
+REPORT_KEYS.forEach((key) => {
+  tabButtons[key].addEventListener("click", () => {
+    shownList = key;
+    renderReports();
+  });
+});
+
+byId("exportReportsBtn").addEventListener("click", () => {
   const blob = new Blob([JSON.stringify(reports, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
-  const stamp = new Date().toISOString().slice(0, 10);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `plot-armor-false-positives-${stamp}.json`;
+  anchor.download = `plot-armor-reports-${new Date().toISOString().slice(0, 10)}.json`;
   anchor.click();
   URL.revokeObjectURL(url);
 });
 
-clearReportsBtn?.addEventListener("click", async () => {
-  const reports = await loadFalsePositives();
-  if (!reports.length) return;
-  showClearReportsConfirm(reports.length);
+byId("clearReportsBtn").addEventListener("click", () => {
+  const count = reports[shownList].length;
+  byId("clearReportsText").textContent = `Delete ${count} report${count === 1 ? "" : "s"} for good?`;
+  byId("clearReportsConfirm").hidden = false;
+});
+byId("clearReportsCancelBtn").addEventListener("click", renderReports);
+byId("clearReportsOkBtn").addEventListener("click", () => chrome.storage.local.set({ [shownList]: [] }));
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== "local") return;
+  const changed = REPORT_KEYS.filter((key) => changes[key]);
+  if (changed.length) setReports(Object.fromEntries(changed.map((key) => [key, changes[key].newValue])));
 });
 
-clearReportsCancelBtn?.addEventListener("click", hideClearReportsConfirm);
+// --- Activity ---
 
-clearReportsOkBtn?.addEventListener("click", async () => {
-  await saveFalsePositives([]);
-  hideClearReportsConfirm();
-  renderReports([]);
-});
-
-function formatMetricsSummary(metrics) {
-  const m = metrics || {};
+function formatMetricsSummary(m) {
   const lines = [
-    `Total checks:     ${m.totalChecks ?? 0}`,
-    `Local intercept:  ${m.localInterceptPct ?? 0}% (no OpenAI)`,
-    `Cache hits:       ${m.cacheHitPct ?? 0}%`,
-    `LLM checks:       ${m.llmChecks ?? 0} (${m.llmCheckPct ?? 0}%)`,
-    `LLM API calls:    ${m.llmCalls ?? 0}`,
-    `Detector:         ${m.detectorVersion || "—"}`,
-    `Since:            ${m.startedAt || "—"}`,
+    `Posts checked:     ${m.totalChecks ?? 0}`,
+    `Decided by rules:  ${m.localInterceptPct ?? 0}%`,
+    `Remembered:        ${m.cacheHitPct ?? 0}%`,
+    `Checked by AI:     ${m.llmChecks ?? 0} (${m.llmCheckPct ?? 0}%)`,
+    `AI requests:       ${m.llmCalls ?? 0}`,
+    `Detector version:  ${m.detectorVersion || "—"}`,
   ];
-  const bySource = m.bySource && typeof m.bySource === "object" ? m.bySource : {};
-  const buckets = Object.entries(bySource).sort((a, b) => b[1] - a[1]);
-  if (buckets.length) {
-    lines.push("", "By source:");
-    buckets.forEach(([key, count]) => lines.push(`  ${key}: ${count}`));
-  }
+  const buckets = Object.entries(m.bySource || {}).sort((a, b) => b[1] - a[1]);
+  if (buckets.length) lines.push("", "By source:", ...buckets.map(([key, count]) => `  ${key}: ${count}`));
   return lines.join("\n");
 }
 
-async function loadMetricsPanel() {
-  if (!metricsSummaryEl) return;
+function renderMetrics(m) {
+  const stats = [
+    ["Posts checked", m.totalChecks ?? 0],
+    ["Needed AI", `${m.llmCheckPct ?? 0}%`],
+    ["AI requests", m.llmCalls ?? 0],
+  ];
+  byId("metricsStats").replaceChildren(
+    ...stats.map(([label, value]) => {
+      const box = document.createElement("div");
+      const number = document.createElement("dd");
+      number.textContent = typeof value === "number" ? value.toLocaleString() : value;
+      const name = document.createElement("dt");
+      name.textContent = label;
+      box.append(number, name);
+      return box;
+    })
+  );
+  const since = formatReportTime(m.startedAt);
+  byId("metricsSince").textContent = `${since ? `Since ${since}. ` : ""}Starts over when detection is updated.`;
+  byId("metricsSummary").textContent = formatMetricsSummary(m);
+}
+
+/** The extension answers {ok: false} on failure, which must not be shown as zeros. */
+async function requestMetrics(type) {
+  const response = await chrome.runtime.sendMessage({ type });
+  if (!response?.ok || !response.data) throw new Error(response?.error || "No reply from the extension");
+  return response.data;
+}
+
+async function loadMetrics() {
   try {
-    const response = await chrome.runtime.sendMessage({ type: "GET_METRICS" });
-    const data = response?.data || response || {};
-    metricsSummaryEl.textContent = formatMetricsSummary(data);
+    renderMetrics(await requestMetrics("GET_METRICS"));
   } catch (error) {
-    metricsSummaryEl.textContent = "Could not load metrics.";
     console.error("Error loading metrics:", error);
+    showStatus(byId("metricsStatus"), "Couldn't load the counts. Reload this page to try again.", true);
   }
 }
 
-copyMetricsBtn?.addEventListener("click", async () => {
-  const text = metricsSummaryEl?.textContent || "";
-  if (!text || text === "Loading…") return;
+byId("copyMetricsBtn").addEventListener("click", async () => {
   try {
-    await navigator.clipboard.writeText(text);
-    showStatus("Metrics copied to clipboard");
-  } catch {
-    showStatus("Could not copy metrics", true);
+    await navigator.clipboard.writeText(byId("metricsSummary").textContent);
+    showStatus(byId("metricsStatus"), "Copied");
+  } catch (_) {
+    showStatus(byId("metricsStatus"), "Couldn't copy.", true);
   }
 });
 
-resetMetricsBtn?.addEventListener("click", async () => {
+byId("resetMetricsBtn").addEventListener("click", async () => {
   try {
-    await chrome.runtime.sendMessage({ type: "RESET_METRICS" });
-    await loadMetricsPanel();
-    showStatus("Metrics reset");
-  } catch {
-    showStatus("Could not reset metrics", true);
+    renderMetrics(await requestMetrics("RESET_METRICS"));
+    showStatus(byId("metricsStatus"), "Counts reset");
+  } catch (error) {
+    console.error("Error resetting metrics:", error);
+    showStatus(byId("metricsStatus"), "Couldn't reset the counts.", true);
   }
 });
 
-chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== "local" || !changes[FALSE_POSITIVES_KEY]) return;
-  const next = Array.isArray(changes[FALSE_POSITIVES_KEY].newValue)
-    ? changes[FALSE_POSITIVES_KEY].newValue
-    : [];
-  renderReports(next);
-});
-
+renderReports();
 loadSavedKeys();
-loadFalsePositives().then(renderReports);
-loadMetricsPanel();
+chrome.storage.local.get(REPORT_KEYS).then(setReports);
+loadMetrics();
