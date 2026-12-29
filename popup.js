@@ -149,7 +149,7 @@ function showStatus(show) {
   if (!isShowActive(show)) return { text: "Paused" };
   const retry = storyRetries[show];
   if (!retry) return { text: "On" };
-  if (!retry.nextAt) return { text: "Add it again", hint: "Couldn't get this title's story. Add it again to retry." };
+  if (!retry.nextAt) return { text: "Failed, re-add it", hint: "Couldn't get this title's story. Add it again to retry." };
   if (retry.isEmpty)
     return { text: "No story yet", hint: "This title may not be out yet. Plot Armor checks again every week." };
   return { text: "Not ready yet", hint: "Plot Armor will try again soon." };
