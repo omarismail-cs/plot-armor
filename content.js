@@ -2289,10 +2289,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     recheckAttempts = 0;
     recheckFailedContainers();
   }
-  const storiesChanged = areaName === "session" && Boolean(changes.storiesChangedSignal);
-  const syncShowsChanged =
-    areaName === "sync" && Boolean(changes.protectedShows || changes.activeProtectedShows);
-  if (!storiesChanged && !syncShowsChanged) return;
+  if (areaName !== "session" || !changes.shieldsChangedSignal) return;
   debugLog("Storage changed, resetting reevaluation", { areaName });
   resetAndReevaluate();
 });
