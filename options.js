@@ -80,6 +80,54 @@ byId("clearBtn").addEventListener("click", async () => {
   }
 });
 
+// --- Where it works ---
+
+const siteSwitches = Object.fromEntries(["reddit", "x", "youtube", "other"].map((id) => [id, byId(`site-${id}`)]));
+/** "Other" also needs Chrome's permission. */
+const OTHER_SITES = { origins: ["http://*/*", "https://*/*"] };
+
+async function showSites() {
+  const { disabledSites = [] } = await chrome.storage.sync.get(["disabledSites"]);
+  Object.entries(siteSwitches).forEach(([id, input]) => (input.checked = !disabledSites.includes(id)));
+  siteSwitches.other.checked &&= await chrome.permissions.contains(OTHER_SITES);
+}
+
+let lastSiteChange = Promise.resolve();
+/** One at a time, so quick clicks cannot undo each other. */
+function changeSites(change) {
+  lastSiteChange = lastSiteChange.then(async () => {
+    try {
+      await change();
+    } catch (error) {
+      console.error("Error changing sites:", error);
+      showStatus(byId("sitesStatus"), "Couldn't change that. Please try again.", true);
+    }
+    // Also when the user says no to Chrome.
+    await showSites();
+  }).catch((error) => console.error("Error showing sites:", error));
+}
+const refreshSites = () => changeSites(() => {});
+
+Object.entries(siteSwitches).forEach(([siteId, input]) => {
+  input.addEventListener("change", () => {
+    const isOn = input.checked;
+    // Asked right away: Chrome only allows it straight after a click. It asks the user the first time.
+    const isAllowed = siteId !== "other" || !isOn || chrome.permissions.request(OTHER_SITES);
+    changeSites(async () => {
+      if (!(await isAllowed)) return;
+      const { disabledSites = [] } = await chrome.storage.sync.get(["disabledSites"]);
+      const others = disabledSites.filter((id) => id !== siteId);
+      await chrome.storage.sync.set({ disabledSites: isOn ? others : [...others, siteId] });
+    });
+  });
+});
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === "sync" && changes.disabledSites) refreshSites();
+});
+chrome.permissions.onAdded.addListener(refreshSites);
+chrome.permissions.onRemoved.addListener(refreshSites);
+
 // --- Reports ---
 
 function formatReportTime(iso) {
@@ -287,5 +335,6 @@ byId("resetMetricsBtn").addEventListener("click", async () => {
 
 renderReports();
 loadSavedKeys();
+refreshSites();
 chrome.storage.local.get(REPORT_KEYS).then(setReports);
 loadMetrics();

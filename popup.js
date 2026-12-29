@@ -329,6 +329,40 @@ function renderWarning() {
   document.getElementById(id).addEventListener("click", () => chrome.runtime.openOptionsPage());
 });
 
+/** Says so when Plot Armor is off on the page the popup was opened over. */
+async function showSiteNote() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const url = tab?.url && new URL(tab.url);
+  if (!url || !/^https?:$/.test(url.protocol)) return;
+  const host = url.hostname.replace(/^www\./, "");
+  const siteId = [
+    ["reddit", /(^|\.)reddit\.com$/],
+    ["x", /(^|\.)(x|twitter)\.com$/],
+    ["youtube", /^youtube\.com$/],
+  ].find(([, pattern]) => pattern.test(host))?.[0] || "other";
+  const { disabledSites = [] } = await chrome.storage.sync.get(["disabledSites"]);
+  const isOther = siteId === "other";
+  const isOn =
+    !disabledSites.includes(siteId) &&
+    (!isOther || (await chrome.permissions.contains({ origins: ["http://*/*", "https://*/*"] })));
+  const button = document.getElementById("siteNoteBtn");
+  button.textContent = isOther ? "Change" : "Turn on";
+  button.onclick = async () => {
+    if (isOther) return chrome.runtime.openOptionsPage();
+    try {
+      // Read again: another switch may have changed since the popup opened.
+      const { disabledSites = [] } = await chrome.storage.sync.get(["disabledSites"]);
+      await chrome.storage.sync.set({ disabledSites: disabledSites.filter((id) => id !== siteId) });
+      document.getElementById("siteNote").hidden = true;
+    } catch (error) {
+      console.error("Could not turn this site on", error);
+      button.textContent = "Try again";
+    }
+  };
+  document.getElementById("siteNote").hidden = isOn;
+}
+showSiteNote().catch((error) => console.error("Could not check this site", error));
+
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "local" || !changes.protectionIssue) return;
   protectionIssue = changes.protectionIssue.newValue || "";

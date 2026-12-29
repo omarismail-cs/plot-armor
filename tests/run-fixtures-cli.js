@@ -85,12 +85,14 @@ function loadBackground() {
         session: memoryStorageArea({}),
         onChanged: { addListener() {} },
       },
+      permissions: { contains: async () => false, onAdded: { addListener() {} }, onRemoved: { addListener() {} } },
+      scripting: { getRegisteredContentScripts: async () => [] },
       runtime: {
         getURL: (file) => `chrome-extension://plot-armor/${file}`,
         getPlatformInfo: async () => ({}),
         getManifest: () => JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8")),
         onMessage: { addListener: () => {} },
-        onStartup: { addListener: () => {} },
+        onStartup: { addListener: () => {} }, onInstalled: { addListener: () => {} },
       },
     },
   };

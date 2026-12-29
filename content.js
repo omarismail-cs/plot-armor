@@ -192,6 +192,8 @@ async function sendExtensionMessage(message, { retries = 1 } = {}) {
       if (MESSAGE_CHANNEL_CLOSED_RE.test(msg) && attempt < retries) {
         debugLog("SEMANTIC_CHECK channel closed; retrying after service worker wake", { attempt });
         await new Promise((resolve) => setTimeout(resolve, 400 + attempt * 300));
+        // The site was turned off meanwhile.
+        if (observersStopped && message.type === "SEMANTIC_CHECK") return null;
         continue;
       }
       throw error;
@@ -201,7 +203,7 @@ async function sendExtensionMessage(message, { retries = 1 } = {}) {
 }
 
 let processVisibleDebounce = null;
-const observedContainers = new WeakSet();
+let observedContainers = new WeakSet();
 const visibleContainers = new Set();
 const queuedContainers = new WeakSet();
 /** Survives Reddit re-hydrating shreddit nodes after a reveal click, and YouTube reusing nodes. */
@@ -938,10 +940,11 @@ function scheduleRedditReportButtonPlacement(container, reportBtn, fallback) {
 
   const finish = (useFallback) => {
     if (!settle()) return;
-    if (useFallback && !reportBtn.isConnected) fallback();
+    if (useFallback && !observersStopped && !reportBtn.isConnected) fallback();
   };
 
   const tryPlace = () => {
+    if (observersStopped) settle();
     if (settled || !container.isConnected) return;
     if (placeRedditReportButton(container, reportBtn)) {
       finish(false);
@@ -2182,11 +2185,13 @@ function isContextInvalidated(error) {
   );
 }
 
-let observersStopped = false;
+/** Nothing on the page is read until the background worker says this site is on. */
+let observersStopped = true;
 function shutdownObservers() {
   if (observersStopped) return;
   observersStopped = true;
   clearTimeout(recheckTimer);
+  recheckTimer = null;
   clearMissedSpoilerButton();
   reportButtons.clear();
   mutationObserver.disconnect();
@@ -2278,6 +2283,55 @@ function resetAndReevaluate() {
   debounceProcessVisible();
 }
 
+// --- Turning a site on or off in settings ---
+
+/** Reddit, X and YouTube each have a switch. On any other site this script only runs if the user allowed it. */
+function getSiteId() {
+  if (isRedditHost()) return "reddit";
+  if (isXHost()) return "x";
+  if (isYouTubeHost()) return "youtube";
+  return "other";
+}
+
+function applySitesOff(sitesOff) {
+  if (sitesOff.includes(getSiteId())) turnSiteOff();
+  else turnSiteOn();
+}
+
+/** Goes up with every change and question, so a slow answer cannot undo a newer one. */
+let siteSettingVersion = 0;
+
+async function askWhichSitesAreOff() {
+  const version = ++siteSettingVersion;
+  const response = await sendExtensionMessage({ type: "GET_SITES_OFF" });
+  if (response?.ok && version === siteSettingVersion) applySitesOff(response.data);
+}
+
+/** Uncovers everything and stops reading the page. */
+function turnSiteOff() {
+  if (observersStopped) return;
+  resetAndReevaluate();
+  clearTimeout(processVisibleDebounce);
+  reportButtons.forEach((_, button) => button.remove());
+  shutdownObservers();
+  document.querySelectorAll(`[${VISIBLE_ATTR}]`).forEach((el) => el.removeAttribute(VISIBLE_ATTR));
+  visibleContainers.clear();
+  observedContainers = new WeakSet();
+}
+
+function turnSiteOn() {
+  if (!observersStopped) return;
+  observersStopped = false;
+  if (plotArmorBooted) scanPage();
+  else bootPlotArmor();
+}
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== "session" || !changes.sitesOff?.newValue) return;
+  siteSettingVersion += 1;
+  applySitesOff(changes.sitesOff.newValue);
+});
+
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (observersStopped) return;
   // Saved data is closed to pages, so the background worker sends these signals instead.
@@ -2354,8 +2408,17 @@ function setupXScrollRediscover() {
 
 let plotArmorBooted = false;
 
+function scanPage() {
+  discoverContainers(document);
+  mutationObserver.observe(document.body || document.documentElement, {
+    childList: true,
+    subtree: true,
+    characterData: isYouTubeHost(),
+  });
+}
+
 function bootPlotArmor() {
-  if (plotArmorBooted) return;
+  if (plotArmorBooted || observersStopped) return;
   if (!shouldActivatePlotArmor()) return;
   if (!document.documentElement) return;
   if (/^image\//i.test(document.contentType || "")) return;
@@ -2363,13 +2426,11 @@ function bootPlotArmor() {
   injectStyles();
 
   const run = () => {
-    if (plotArmorBooted) return;
-    const root = document.body || document.documentElement;
-    if (!root) return;
+    if (plotArmorBooted || observersStopped) return;
+    if (!document.body && !document.documentElement) return;
     plotArmorBooted = true;
     installRedditEarlyRevealGuard();
-    discoverContainers(document);
-    mutationObserver.observe(root, { childList: true, subtree: true, characterData: isYouTubeHost() });
+    scanPage();
     setupMissedSpoilerButton();
     setupSpaNavigationListener();
     setupXScrollRediscover();
@@ -2383,4 +2444,9 @@ function bootPlotArmor() {
   }
 }
 
-bootPlotArmor();
+const reportAskFailure = (error) => console.error("Plot Armor could not check whether this site is on", error);
+askWhichSitesAreOff().catch(reportAskFailure);
+// A page kept for the Back button misses changes made meanwhile.
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) askWhichSitesAreOff().catch(reportAskFailure);
+});
