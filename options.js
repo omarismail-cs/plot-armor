@@ -4,11 +4,13 @@
 const REPORT_LISTS = {
   missed_spoilers: {
     tab: "Got through",
-    empty: "Nothing here yet. Point at a post with a spoiler that wasn't hidden and click its shield icon.",
+    emptyTitle: "No missed spoilers yet",
+    emptyHint: "If a spoiler gets through, point at the post and click its shield.",
   },
   false_positives: {
     tab: "Hidden by mistake",
-    empty: "Nothing here yet. After you show a hidden post, click “Not a spoiler?” if it should not have been hidden.",
+    emptyTitle: "Nothing hidden by mistake yet",
+    emptyHint: "If a post shouldn't have been hidden, show it, then click “Not a spoiler?”.",
   },
 };
 const REPORT_KEYS = Object.keys(REPORT_LISTS);
@@ -32,6 +34,16 @@ function showStatus(element, message, isError = false) {
       element.textContent = "";
     }, 4000)
   );
+}
+
+/** Focus goes to the safe answer when a question opens, then to `next`, so the keyboard never loses its place. */
+function openQuestion(boxId, keepButtonId) {
+  byId(boxId).hidden = false;
+  byId(keepButtonId).focus();
+}
+function closeQuestion(boxId, next) {
+  byId(boxId).hidden = true;
+  next.focus();
 }
 
 // --- Keys ---
@@ -208,7 +220,9 @@ function buildReportItem(report) {
   return item;
 }
 
-function renderReports() {
+/** `withList: false` leaves the shown list and an open question alone. */
+function renderReports({ withList = true } = {}) {
+  const focused = document.activeElement;
   REPORT_KEYS.forEach((key) => {
     tabButtons[key].textContent = `${REPORT_LISTS[key].tab} (${reports[key].length})`;
     tabButtons[key].setAttribute("aria-pressed", String(key === shownList));
@@ -216,17 +230,28 @@ function renderReports() {
   const shown = reports[shownList];
   byId("exportReportsBtn").disabled = REPORT_KEYS.every((key) => !reports[key].length);
   byId("clearReportsBtn").disabled = !shown.length;
-  byId("clearReportsConfirm").hidden = true;
-  byId("reportsEmpty").hidden = shown.length > 0;
-  byId("reportsEmpty").textContent = REPORT_LISTS[shownList].empty;
-  byId("reportsList").replaceChildren(...[...shown].reverse().map(buildReportItem));
+  if (withList) {
+    byId("clearReportsConfirm").hidden = true;
+    byId("reportsEmpty").hidden = shown.length > 0;
+    byId("reportsEmptyTitle").textContent = REPORT_LISTS[shownList].emptyTitle;
+    byId("reportsEmptyHint").textContent = REPORT_LISTS[shownList].emptyHint;
+    byId("reportsList").replaceChildren(...[...shown].reverse().map(buildReportItem));
+  }
+  // The focused button went away or was turned off.
+  if (!focused.isConnected || focused.disabled || focused.closest("[hidden]")) {
+    tabButtons[shownList].focus({ preventScroll: true });
+  }
 }
 
+/** Without `sent`, which background.js changes and the page does not show. */
+const describeReports = (list) => JSON.stringify(list.map((report) => ({ ...report, sent: undefined })));
+
 function setReports(values) {
+  const before = describeReports(reports[shownList]);
   REPORT_KEYS.forEach((key) => {
     if (key in values) reports[key] = Array.isArray(values[key]) ? values[key] : [];
   });
-  renderReports();
+  renderReports({ withList: describeReports(reports[shownList]) !== before });
 }
 
 REPORT_KEYS.forEach((key) => {
@@ -249,10 +274,16 @@ byId("exportReportsBtn").addEventListener("click", () => {
 byId("clearReportsBtn").addEventListener("click", () => {
   const count = reports[shownList].length;
   byId("clearReportsText").textContent = `Delete ${count} report${count === 1 ? "" : "s"} for good?`;
-  byId("clearReportsConfirm").hidden = false;
+  openQuestion("clearReportsConfirm", "clearReportsCancelBtn");
 });
-byId("clearReportsCancelBtn").addEventListener("click", renderReports);
-byId("clearReportsOkBtn").addEventListener("click", () => deleteReports(reports[shownList]));
+byId("clearReportsCancelBtn").addEventListener("click", () => {
+  closeQuestion("clearReportsConfirm", byId("clearReportsBtn"));
+});
+byId("clearReportsOkBtn").addEventListener("click", () => {
+  // The delete button is off once the list is empty.
+  closeQuestion("clearReportsConfirm", tabButtons[shownList]);
+  deleteReports(reports[shownList]);
+});
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "local") return;
@@ -323,7 +354,14 @@ byId("copyMetricsBtn").addEventListener("click", async () => {
   }
 });
 
-byId("resetMetricsBtn").addEventListener("click", async () => {
+byId("resetMetricsBtn").addEventListener("click", () => {
+  openQuestion("resetMetricsConfirm", "resetMetricsCancelBtn");
+});
+byId("resetMetricsCancelBtn").addEventListener("click", () => {
+  closeQuestion("resetMetricsConfirm", byId("resetMetricsBtn"));
+});
+byId("resetMetricsOkBtn").addEventListener("click", async () => {
+  closeQuestion("resetMetricsConfirm", byId("resetMetricsBtn"));
   try {
     renderMetrics(await requestMetrics("RESET_METRICS"));
     showStatus(byId("metricsStatus"), "Counts reset");

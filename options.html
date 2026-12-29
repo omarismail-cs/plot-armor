@@ -23,7 +23,7 @@
         --muted-foreground: #a08d7a;
         --primary: #ff9e3d;
         --danger: #ff5e7e;
-        --radius: 8px;
+        --radius: 5px;
         --font-sans: "Satoshi", system-ui, -apple-system, "Segoe UI", sans-serif;
         --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
       }
@@ -67,46 +67,82 @@
         border-radius: 999px;
         background: linear-gradient(90deg, #ffc857 20%, #ff9e3d 0 40%, #ff7a4d 0 60%, #ff5e7e 0 80%, #d94f6c 0);
         opacity: 0.85;
-        margin-top: 16px;
+        margin-top: 18px;
         box-shadow: 0 1px 14px -2px rgba(255, 158, 61, 0.5);
       }
 
       main {
-        max-width: 640px;
+        max-width: 1120px;
         margin: 0 auto;
-        padding: 40px 20px 72px;
+        padding: 44px 28px 64px;
       }
 
       header {
         display: flex;
         align-items: center;
-        gap: 11px;
+        gap: 13px;
       }
 
       header img {
-        width: 30px;
-        height: 30px;
+        width: 36px;
+        height: 36px;
         mix-blend-mode: screen;
       }
 
       h1 {
         margin: 0;
-        font-size: 22px;
-        letter-spacing: -0.015em;
+        font-size: 27px;
+        letter-spacing: -0.025em;
       }
 
-      section {
-        margin-top: 36px;
+      /* Two columns with a line between them, or one below the other in a narrow window. */
+      .columns {
+        display: grid;
+        grid-template-columns: minmax(0, 4fr) minmax(0, 6fr);
+        margin-top: 34px;
+      }
+
+      .column {
+        container-type: inline-size;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        align-content: start;
+        gap: 44px;
+      }
+
+      .column:first-child {
+        padding-right: 44px;
+      }
+
+      .column + .column {
+        padding-left: 44px;
+        border-left: 1px solid var(--border);
+      }
+
+      @media (max-width: 860px) {
+        .columns {
+          grid-template-columns: minmax(0, 1fr);
+        }
+
+        .column:first-child {
+          padding: 0 0 40px;
+        }
+
+        .column + .column {
+          padding: 40px 0 0;
+          border-top: 1px solid var(--border);
+          border-left: 0;
+        }
       }
 
       h2 {
-        margin: 0 0 4px;
-        font-size: 17px;
+        margin: 0 0 2px;
+        font-size: 19px;
         letter-spacing: -0.01em;
       }
 
       .note {
-        margin: 0 0 16px;
+        margin: 0 0 12px;
         font-size: 14px;
         color: var(--muted-foreground);
       }
@@ -131,6 +167,10 @@
         font-size: 13px;
       }
 
+      .label-row a {
+        white-space: nowrap;
+      }
+
       input {
         width: 100%;
         height: 42px;
@@ -145,10 +185,10 @@
 
       input::placeholder {
         color: var(--muted-foreground);
-        opacity: 0.7;
+        opacity: 1;
       }
 
-      input:focus {
+      input:not(.switch):focus {
         border-color: var(--primary);
       }
 
@@ -163,7 +203,7 @@
         cursor: pointer;
       }
 
-      button:hover {
+      button:hover:where(:not(:disabled)) {
         background: var(--border);
       }
 
@@ -218,6 +258,15 @@
         margin-top: 18px;
       }
 
+      #clearBtn {
+        padding: 0 12px;
+      }
+
+      #clearBtn:not(:hover) {
+        background: none;
+        color: var(--muted-foreground);
+      }
+
       .status {
         font-size: 14px;
         color: var(--primary);
@@ -227,19 +276,13 @@
         color: var(--danger);
       }
 
-      .sites {
-        border-radius: var(--radius);
-        background: var(--surface);
-        overflow: hidden;
-      }
-
       .site {
         display: flex;
         align-items: center;
         gap: 14px;
-        min-height: 54px;
+        min-height: 50px;
         margin: 0;
-        padding: 10px 16px;
+        padding: 12px 0;
         font-size: 15px;
         cursor: pointer;
       }
@@ -248,8 +291,8 @@
         border-top: 1px solid var(--border);
       }
 
-      .site:hover {
-        background: var(--surface-hover);
+      .site:hover .switch {
+        border-color: var(--primary);
       }
 
       .site-logo {
@@ -281,11 +324,13 @@
         flex: none;
         width: 40px;
         height: 22px;
+        margin: 0;
         padding: 0;
+        border-color: #6f5f51;
         border-radius: 5px;
         background: var(--background);
         cursor: pointer;
-        transition: background 160ms ease;
+        transition: background 160ms ease, border-color 160ms ease;
       }
 
       .switch::before {
@@ -321,44 +366,97 @@
         }
       }
 
+      .tabs-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0 22px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .tabs-row > .row {
+        min-height: 36px;
+      }
+
       .tabs {
         display: flex;
-        gap: 4px;
-        width: fit-content;
-        max-width: 100%;
-        margin-bottom: 12px;
-        padding: 4px;
-        border-radius: var(--radius);
-        background: var(--surface);
+        flex-wrap: wrap;
+        gap: 0 22px;
+      }
+
+      /* No room for the tabs and buttons side by side: the line stays under the tabs. */
+      @container (max-width: 575px) {
+        .tabs-row {
+          display: block;
+          border-bottom: 0;
+        }
+
+        .tabs {
+          border-bottom: 1px solid var(--border);
+        }
       }
 
       .tabs button {
-        height: 32px;
-        padding: 0 12px;
-        border-radius: 7px;
+        height: 40px;
+        padding: 0;
+        border-radius: 0;
         background: none;
         color: var(--muted-foreground);
-        font-size: 13px;
+        font-size: 15px;
       }
 
-      .tabs button[aria-pressed="true"] {
-        background: var(--border);
+      @container (max-width: 320px) {
+        .tabs {
+          column-gap: 12px;
+        }
+
+        .tabs button {
+          font-size: 14px;
+        }
+      }
+
+      .tabs button:hover {
         color: var(--foreground);
       }
 
-      .spread {
-        justify-content: space-between;
-        margin-bottom: 10px;
+      .tabs button[aria-pressed="true"] {
+        box-shadow: inset 0 -2px var(--primary);
+        color: var(--foreground);
+      }
+
+      #reportsStatus {
+        display: block;
+      }
+
+      #reportsStatus:not(:empty) {
+        padding-top: 12px;
+      }
+
+      /* Far enough apart not to click the wrong one. */
+      .actions {
+        column-gap: 24px;
+      }
+
+      .confirm {
+        padding: 12px 0;
         font-size: 14px;
       }
 
+      #clearReportsConfirm {
+        border-bottom: 1px solid var(--border);
+      }
+
       .empty {
+        max-width: 48ch;
         margin: 0;
-        padding: 26px 16px;
-        border-radius: var(--radius);
-        background: var(--surface);
-        text-align: center;
+        padding: 20px 0;
         color: var(--muted-foreground);
+      }
+
+      .empty strong {
+        display: block;
+        color: var(--foreground);
       }
 
       #reportsList {
@@ -368,18 +466,23 @@
       }
 
       .report {
-        padding: 14px 0;
+        padding: 16px 0;
+      }
+
+      .report + .report {
         border-top: 1px solid var(--border);
       }
 
       .report p {
         margin: 0;
+        font-size: 16px;
         overflow-wrap: anywhere;
       }
 
       .report-details {
         margin-top: 6px;
         font: 500 13px/1.4 var(--font-sans);
+        overflow-wrap: anywhere;
         color: var(--muted-foreground);
       }
 
@@ -388,34 +491,35 @@
       }
 
       .stats {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-        gap: 10px;
         margin: 0;
       }
 
       .stats div {
         display: flex;
-        flex-direction: column-reverse;
-        padding: 14px;
-        border-radius: var(--radius);
-        background: var(--surface);
+        align-items: baseline;
+        gap: 10px;
+        padding: 7px 0;
+      }
+
+      /* Dots leading from the name to the number, like a receipt. */
+      .stats div::before {
+        content: "";
+        order: 1;
+        flex: 1;
+        border-bottom: 2px dotted #4a3c31;
+        transform: translateY(-3px);
       }
 
       .stats dd {
+        order: 2;
         margin: 0;
-        font: 500 24px/1.25 var(--font-mono);
+        font: 500 17px/1.25 var(--font-mono);
         color: var(--primary);
         font-variant-numeric: tabular-nums;
       }
 
-      .stats dt {
-        font-size: 13px;
-        color: var(--muted-foreground);
-      }
-
       details {
-        margin: 14px 0 10px;
+        margin: 14px 0 12px;
         font-size: 14px;
       }
 
@@ -445,102 +549,115 @@
       </header>
       <div class="accent-stripe" aria-hidden="true"></div>
 
-      <section aria-labelledby="keysHeading">
-        <h2 id="keysHeading">Keys</h2>
-        <p class="note">Saved on this computer only. Each key is sent only to the service it belongs to.</p>
-        <form id="optionsForm">
-          <div class="label-row">
-            <label for="openaiKey">OpenAI key, for spotting spoilers</label>
-            <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">Get a key</a>
-          </div>
-          <input type="password" id="openaiKey" placeholder="sk-proj-…" autocomplete="off" />
+      <div class="columns">
+        <div class="column">
+          <section aria-labelledby="sitesHeading">
+            <h2 id="sitesHeading">Where it works</h2>
+            <p class="note">Plot Armor reads nothing on a site that is off.</p>
+            <div>
+              <label class="site">
+                <svg class="site-logo" viewBox="0 0 24 24" fill="#ff4500" aria-hidden="true"><path d="M12 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0zm5.01 4.744c.688 0 1.25.561 1.25 1.249a1.25 1.25 0 0 1-2.498.056l-2.597-.547-.8 3.747c1.824.07 3.48.632 4.674 1.488.308-.309.73-.491 1.207-.491.968 0 1.754.786 1.754 1.754 0 .716-.435 1.333-1.01 1.614a3.111 3.111 0 0 1 .042.52c0 2.694-3.13 4.87-7.004 4.87-3.874 0-7.004-2.176-7.004-4.87 0-.183.015-.366.043-.534A1.748 1.748 0 0 1 4.028 12c0-.968.786-1.754 1.754-1.754.463 0 .898.196 1.207.49 1.207-.883 2.878-1.43 4.744-1.487l.885-4.182a.342.342 0 0 1 .14-.197.35.35 0 0 1 .238-.042l2.906.617a1.214 1.214 0 0 1 1.108-.701zM9.25 12C8.561 12 8 12.562 8 13.25c0 .687.561 1.248 1.25 1.248.687 0 1.248-.561 1.248-1.249 0-.688-.561-1.249-1.249-1.249zm5.5 0c-.687 0-1.248.561-1.248 1.25 0 .687.561 1.248 1.249 1.248.688 0 1.249-.561 1.249-1.249 0-.687-.562-1.249-1.25-1.249zm-5.466 3.99a.327.327 0 0 0-.231.094.33.33 0 0 0 0 .463c.842.842 2.484.913 2.961.913.477 0 2.105-.056 2.961-.913a.361.361 0 0 0 .029-.463.33.33 0 0 0-.464 0c-.547.533-1.684.73-2.512.73-.828 0-1.979-.196-2.512-.73a.326.326 0 0 0-.232-.095z" /></svg>
+                <span class="site-name">Reddit</span>
+                <input type="checkbox" role="switch" class="switch" id="site-reddit" />
+              </label>
+              <label class="site">
+                <svg class="site-logo" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z" /></svg>
+                <span class="site-name">X</span>
+                <input type="checkbox" role="switch" class="switch" id="site-x" />
+              </label>
+              <label class="site">
+                <svg class="site-logo" viewBox="0 0 24 24" fill="#ff0033" aria-hidden="true"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12z" /></svg>
+                <span class="site-name">YouTube</span>
+                <input type="checkbox" role="switch" class="switch" id="site-youtube" />
+              </label>
+              <label class="site">
+                <svg class="site-logo" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M2 12h20M12 2c3 3 4 6.500 4 10s-1 7-4 10c-3-3-4-6.500-4-10s1-7 4-10z" /></svg>
+                <span class="site-name">Other sites
+                  <small>News, blogs, Wikipedia. Less accurate, and Chrome asks you first.</small></span>
+                <input type="checkbox" role="switch" class="switch" id="site-other" />
+              </label>
+            </div>
+            <span id="sitesStatus" class="status" role="status"></span>
+          </section>
 
-          <div class="label-row">
-            <label for="tmdbToken">TMDB read access token, for finding titles</label>
-            <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Get a token</a>
-          </div>
-          <input type="password" id="tmdbToken" placeholder="eyJhbGciOi…" autocomplete="off" />
+          <section aria-labelledby="keysHeading">
+            <h2 id="keysHeading">Keys</h2>
+            <p class="note">Saved on this computer only. Each key is sent only to the service it belongs to.</p>
+            <form id="optionsForm">
+              <div class="label-row">
+                <label for="openaiKey">OpenAI key, for spotting spoilers</label>
+                <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">Get a key</a>
+              </div>
+              <input type="password" id="openaiKey" placeholder="sk-proj-…" autocomplete="off" />
 
-          <div class="row form-actions">
-            <button type="submit" class="btn-primary">Save keys</button>
-            <button type="button" id="clearBtn">Remove keys</button>
-            <span id="status" class="status" role="status"></span>
-          </div>
-        </form>
-      </section>
+              <div class="label-row">
+                <label for="tmdbToken">TMDB read access token, for finding titles</label>
+                <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Get a token</a>
+              </div>
+              <input type="password" id="tmdbToken" placeholder="eyJhbGciOi…" autocomplete="off" />
 
-      <section aria-labelledby="sitesHeading">
-        <h2 id="sitesHeading">Where it works</h2>
-        <p class="note">Plot Armor reads nothing on a site that is off.</p>
-        <div class="sites">
-          <label class="site">
-            <svg class="site-logo" viewBox="0 0 24 24" fill="#ff4500" aria-hidden="true"><path d="M12 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0zm5.01 4.744c.688 0 1.25.561 1.25 1.249a1.25 1.25 0 0 1-2.498.056l-2.597-.547-.8 3.747c1.824.07 3.48.632 4.674 1.488.308-.309.73-.491 1.207-.491.968 0 1.754.786 1.754 1.754 0 .716-.435 1.333-1.01 1.614a3.111 3.111 0 0 1 .042.52c0 2.694-3.13 4.87-7.004 4.87-3.874 0-7.004-2.176-7.004-4.87 0-.183.015-.366.043-.534A1.748 1.748 0 0 1 4.028 12c0-.968.786-1.754 1.754-1.754.463 0 .898.196 1.207.49 1.207-.883 2.878-1.43 4.744-1.487l.885-4.182a.342.342 0 0 1 .14-.197.35.35 0 0 1 .238-.042l2.906.617a1.214 1.214 0 0 1 1.108-.701zM9.25 12C8.561 12 8 12.562 8 13.25c0 .687.561 1.248 1.25 1.248.687 0 1.248-.561 1.248-1.249 0-.688-.561-1.249-1.249-1.249zm5.5 0c-.687 0-1.248.561-1.248 1.25 0 .687.561 1.248 1.249 1.248.688 0 1.249-.561 1.249-1.249 0-.687-.562-1.249-1.25-1.249zm-5.466 3.99a.327.327 0 0 0-.231.094.33.33 0 0 0 0 .463c.842.842 2.484.913 2.961.913.477 0 2.105-.056 2.961-.913a.361.361 0 0 0 .029-.463.33.33 0 0 0-.464 0c-.547.533-1.684.73-2.512.73-.828 0-1.979-.196-2.512-.73a.326.326 0 0 0-.232-.095z" /></svg>
-            <span class="site-name">Reddit</span>
-            <input type="checkbox" role="switch" class="switch" id="site-reddit" />
-          </label>
-          <label class="site">
-            <svg class="site-logo" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z" /></svg>
-            <span class="site-name">X</span>
-            <input type="checkbox" role="switch" class="switch" id="site-x" />
-          </label>
-          <label class="site">
-            <svg class="site-logo" viewBox="0 0 24 24" fill="#ff0033" aria-hidden="true"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12z" /></svg>
-            <span class="site-name">YouTube</span>
-            <input type="checkbox" role="switch" class="switch" id="site-youtube" />
-          </label>
-          <label class="site">
-            <svg class="site-logo" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M2 12h20M12 2c3 3 4 6.500 4 10s-1 7-4 10c-3-3-4-6.500-4-10s1-7 4-10z" /></svg>
-            <span class="site-name">Other sites
-              <small>News, blogs, Wikipedia. Less accurate, and Chrome asks you first.</small></span>
-            <input type="checkbox" role="switch" class="switch" id="site-other" />
-          </label>
-        </div>
-        <span id="sitesStatus" class="status" role="status"></span>
-      </section>
-
-      <section aria-labelledby="reportsHeading">
-        <h2 id="reportsHeading">Your reports</h2>
-        <p class="note">
-          Posts you flagged while browsing, up to 100 of each. They are saved on this computer, and copied to your own
-          Supabase project if you set one up.
-        </p>
-
-        <div class="tabs">
-          <button type="button" id="missedTab" aria-pressed="true"></button>
-          <button type="button" id="wrongTab" aria-pressed="false"></button>
+              <div class="row form-actions">
+                <button type="submit" class="btn-primary">Save keys</button>
+                <button type="button" id="clearBtn">Remove keys</button>
+                <span id="status" class="status" role="status"></span>
+              </div>
+            </form>
+          </section>
         </div>
 
-        <div class="row spread" id="reportsActions">
-          <div class="row">
-            <button type="button" id="exportReportsBtn" class="text-btn">Export all reports</button>
-            <button type="button" id="clearReportsBtn" class="text-btn">Delete this list</button>
+        <div class="column">
+          <section aria-labelledby="metricsHeading">
+            <h2 id="metricsHeading">Activity</h2>
+            <p class="note" id="metricsSince"></p>
+            <dl class="stats" id="metricsStats"></dl>
+            <details id="metricsDetails">
+              <summary>Details</summary>
+              <pre id="metricsSummary"></pre>
+            </details>
+            <div class="row actions">
+              <button type="button" id="copyMetricsBtn" class="text-btn">Copy details</button>
+              <button type="button" id="resetMetricsBtn" class="text-btn">Reset counts</button>
+              <span id="metricsStatus" class="status" role="status"></span>
+            </div>
+            <div class="row confirm" id="resetMetricsConfirm" role="group" aria-labelledby="resetMetricsText" hidden>
+              <span id="resetMetricsText">Set all counts back to zero?</span>
+              <button type="button" id="resetMetricsOkBtn" class="btn-danger">Reset</button>
+              <button type="button" id="resetMetricsCancelBtn">Keep</button>
+            </div>
+          </section>
+
+          <section aria-labelledby="reportsHeading">
+            <h2 id="reportsHeading">Your reports</h2>
+            <p class="note">
+              Posts you flagged while browsing, up to 100 of each. They are saved on this computer, and copied to your own
+              Supabase project if you set one up.
+            </p>
+
+            <div class="tabs-row">
+              <div class="tabs">
+                <button type="button" id="missedTab" aria-pressed="true"></button>
+                <button type="button" id="wrongTab" aria-pressed="false"></button>
+              </div>
+              <div class="row actions">
+                <button type="button" id="exportReportsBtn" class="text-btn">Export all reports</button>
+                <button type="button" id="clearReportsBtn" class="text-btn">Delete this list</button>
+              </div>
+            </div>
             <span id="reportsStatus" class="status" role="status"></span>
-          </div>
-          <div class="row" id="clearReportsConfirm" hidden>
-            <span id="clearReportsText"></span>
-            <button type="button" id="clearReportsOkBtn" class="btn-danger">Delete</button>
-            <button type="button" id="clearReportsCancelBtn">Keep</button>
-          </div>
-        </div>
+            <div class="row confirm" id="clearReportsConfirm" role="group" aria-labelledby="clearReportsText" hidden>
+              <span id="clearReportsText"></span>
+              <button type="button" id="clearReportsOkBtn" class="btn-danger">Delete</button>
+              <button type="button" id="clearReportsCancelBtn">Keep</button>
+            </div>
 
-        <p id="reportsEmpty" class="empty"></p>
-        <ul id="reportsList"></ul>
-      </section>
-
-      <section aria-labelledby="metricsHeading">
-        <h2 id="metricsHeading">Activity</h2>
-        <p class="note" id="metricsSince"></p>
-        <dl class="stats" id="metricsStats"></dl>
-        <details id="metricsDetails">
-          <summary>Details</summary>
-          <pre id="metricsSummary"></pre>
-        </details>
-        <div class="row">
-          <button type="button" id="copyMetricsBtn" class="text-btn">Copy details</button>
-          <button type="button" id="resetMetricsBtn" class="text-btn">Reset counts</button>
-          <span id="metricsStatus" class="status" role="status"></span>
+            <p id="reportsEmpty" class="empty">
+              <strong id="reportsEmptyTitle"></strong>
+              <span id="reportsEmptyHint"></span>
+            </p>
+            <ul id="reportsList"></ul>
+          </section>
         </div>
-      </section>
+      </div>
     </main>
 
     <script src="options.js"></script>
