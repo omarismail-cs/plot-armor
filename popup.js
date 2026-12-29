@@ -91,8 +91,12 @@ function saveSyncState(shows) {
 }
 
 function loadSyncState() {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     chrome.storage.sync.get([STORAGE_KEY, ACTIVE_SHOWS_KEY, SHOW_TMDB_IDS_KEY], (result) => {
+      if (chrome.runtime.lastError || !result) {
+        reject(new Error(chrome.runtime.lastError?.message || "Could not read the saved titles"));
+        return;
+      }
       const shows = result[STORAGE_KEY] || [];
       activeShowMap = result[ACTIVE_SHOWS_KEY] || {};
       showTmdbIds = result[SHOW_TMDB_IDS_KEY] || {};
@@ -463,8 +467,8 @@ listEl.addEventListener("change", async (event) => {
   const showToToggle = input.dataset.show;
   if (!showToToggle) return;
   const active = input.checked;
-  const shows = await changeShows(() => {
-    activeShowMap[showToToggle] = active;
+  const shows = await changeShows((saved) => {
+    if (saved.includes(showToToggle)) activeShowMap[showToToggle] = active;
   });
   applyShieldState(showToToggle, active, { animate: true });
   updateListHead(shows);
@@ -477,18 +481,18 @@ listEl.addEventListener("click", async (event) => {
   const showToRemove = removeBtn.dataset.show;
   if (!showToRemove) return;
 
-  const updatedShows = await changeShows((shows) => {
+  await changeShows((shows) => {
     delete activeShowMap[showToRemove];
     delete showTmdbIds[showToRemove];
     return shows.filter((showName) => showName !== showToRemove);
   });
+  requestShowRemoval(showToRemove);
 
   if (showThumbnails[showToRemove]) {
     delete showThumbnails[showToRemove];
     await saveThumbnails();
   }
-  renderShows(updatedShows);
-  requestShowRemoval(showToRemove);
+  renderShows(await readShows());
 });
 
 function hideSuggestions() {
@@ -600,6 +604,6 @@ async function setAllShields(active) {
 enableAllBtn.addEventListener("click", () => setAllShields(true));
 pauseAllBtn.addEventListener("click", () => setAllShields(false));
 
-Promise.all([readShows(), loadThumbnails()]).then(([shows]) => {
-  renderShows(shows);
-});
+loadThumbnails()
+  .then(readShows)
+  .then(renderShows);

@@ -27,7 +27,7 @@ function openAiReply(graph) {
 }
 
 /** `openAi(body)` returns the response for each OpenAI call; `seasons` makes TMDB describe a TV show. */
-function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", reports, slowRead = {}, nicknames = async () => ({}) }) {
+function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", reports, slowRead = {}, fullStorage = {}, nicknames = async () => ({}) }) {
   for (const key of ["OPENAI_API_KEY", "TMDB_READ_ACCESS_TOKEN"]) if (!(key in local)) local[key] = "test";
   let writes = 0;
   let badge = "";
@@ -43,6 +43,12 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
       return found;
     },
     set: async (values) => {
+      if (fullStorage.key in values) {
+        fullStorage.attempts += 1;
+        // Ends a loop that would otherwise hang the test.
+        if (fullStorage.attempts > 50) return new Promise(() => {});
+        throw new Error("QUOTA_BYTES quota exceeded");
+      }
       if (values.showContexts) writes += 1;
       Object.assign(store, structuredClone(values));
     },
@@ -372,6 +378,8 @@ test("short names and nicknames bring a post to the AI", async () => {
     "Wait what happened to Jon\nDoes he really come back?",
     "Jon DIED in that episode",
     "OMG WTF LOL Jon DIED",
+    "After they killed Jon I'm quitting the show",
+    "After they killed Jon I’ve had enough",
     "when the Hound fights his brother at the end",
   ])
     assert.equal(await goesToAi(text), true, text);
@@ -386,6 +394,7 @@ test("short names that are words or other people do not", async () => {
     "The hound next door barks all night long",
     "Jonathan and Tomas went to the market today",
     "the TOM protocol is what we use at work",
+    "I use TOM",
   ])
     assert.equal(await goesToAi(text), false, text);
 });
@@ -489,6 +498,29 @@ test("a title paused while another gets its nicknames is not asked about", async
   bg.sync.activeProtectedShows = { B: false };
   await wait(80);
   assert.deepEqual(asked, ["Title: A"]);
+});
+
+test("full storage does not make the nickname check run in circles", async () => {
+  const fullStorage = { key: "nicknamesRetryAt", attempts: 0 };
+  loadWithRetry({ retry: null, contexts: { Show: GOOD_GRAPH }, openAi: async () => openAiReply(GOOD_GRAPH), fullStorage });
+  await wait(50);
+  assert.equal(fullStorage.attempts, 1);
+});
+
+test("a title removed while its nicknames are fetched does not hold up the next one", async () => {
+  const deathsOnly = { character_deaths: ["Ned Stark is executed by Ilyn Payne."] };
+  const bg = loadBackground({
+    local: { showContexts: { A: deathsOnly, B: GOOD_GRAPH } },
+    sync: { protectedShows: ["A", "B"] },
+    openAi: async () => openAiReply(GOOD_GRAPH),
+    nicknames: async () => (await wait(30), { "Ned Stark": ["Neddy"] }),
+  });
+  await wait(15);
+  bg.sync.protectedShows = ["B"];
+  await bg.handleShowRemoved("A");
+  await wait(90);
+  assert.deepEqual([...(bg.local.showContexts.B.nicknames || [])], ["Neddy"]);
+  assert.equal(bg.local.showContexts.A, undefined);
 });
 
 test("a new key asks for failed nicknames again", async () => {

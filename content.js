@@ -1012,8 +1012,9 @@ function findCoveredReportButton(event) {
     if (
       rect.width > 0 &&
       covers(rect, event.clientX, event.clientY) &&
-      covers(cover, rect.left, rect.top) &&
-      covers(cover, rect.right, rect.bottom) &&
+      // Only the height: a button that opens up while pointed at can stick out at the side.
+      rect.top >= cover.top &&
+      rect.bottom <= cover.bottom &&
       cover.height >= rect.height * 2
     )
       return button;
@@ -1087,7 +1088,7 @@ function showNotSpoilerButton(container, meta) {
   const removeLater = (delay) => {
     autoRemoveTimer = setTimeout(() => {
       // Not from under the pointer.
-      if (button.matches(":hover, .is-pointed, :focus-visible")) removeLater(2000);
+      if (reportButtons.has(button) && button.matches(":hover, .is-pointed, :focus-visible")) removeLater(2000);
       else button.remove();
     }, delay);
   };

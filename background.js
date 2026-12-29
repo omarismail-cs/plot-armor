@@ -1793,14 +1793,15 @@ async function addMissingNicknames() {
   if (local[NICKNAMES_RETRY_AT_KEY] > Date.now()) return local[NICKNAMES_RETRY_AT_KEY];
 
   const characters = (context) => JSON.stringify([context?.key_characters, context?.tmdb_character_names]);
+  // Saved first, so a request that is cut off waits too. When it cannot be saved, the caller waits.
+  await postponeNicknames();
   acquireServiceWorkerKeepAlive();
   try {
-    // Saved first, so a request that is cut off waits too.
-    await postponeNicknames();
     const nicknames = await learnNicknames(showName, contexts[showName]);
     await updateShowContexts((latest) => {
       // The title may have been removed or replaced by another with the same name.
-      if (latest[showName]?.nicknames || characters(latest[showName]) !== characters(contexts[showName])) return false;
+      if (!latest[showName] || latest[showName].nicknames) return false;
+      if (characters(latest[showName]) !== characters(contexts[showName])) return false;
       latest[showName].nicknames = nicknames;
     });
     await chrome.storage.local.set({ [NICKNAMES_RETRY_AT_KEY]: 0 });
@@ -2051,7 +2052,7 @@ function mentionsShortName(text, showContext) {
   // In "Every Word Capitalised" text a capital after the name says nothing.
   const allWords = text.match(/\p{L}[\p{L}'’-]*/gu) || [];
   const isTitleCase = allWords.filter((word) => /^\p{Lu}/u.test(word)).length > allWords.length * 0.6;
-  const isShouting = allWords.filter((word) => word === word.toUpperCase()).length > allWords.length * 0.6;
+  const isShouting = allWords.filter((word) => word.length > 1 && word === word.toUpperCase()).length > allWords.length * 0.6;
 
   return [...new Set(candidates)].some((name) => {
     const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/^The /, "[Tt]he ");
@@ -2064,7 +2065,7 @@ function mentionsShortName(text, showContext) {
       if (/\b(?:HBO|Pro)\s+$/.test(text.slice(0, mention.index))) return false;
       // "Tom Brady" is somebody else, "Tom DIED" is not.
       if (mention[1] && mention[1] === mention[1].toUpperCase()) return true;
-      const next = (mention[1] || "").replace(/['’]s$/, "").toLowerCase();
+      const next = (mention[1] || "").replace(/^I['’].*|['’]s$/, "").toLowerCase();
       return !next || isTitleCase || known.has(next) || NOT_SHORT_NAMES.has(next);
     });
   });
