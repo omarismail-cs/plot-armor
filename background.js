@@ -2526,12 +2526,13 @@ async function sendWaitingReports() {
     [FALSE_POSITIVES_KEY, "not-a-spoiler", 0],
     [MISSED_SPOILERS_KEY, "missed-spoiler", MISSED_REPORT_HOLD_MS],
   ]) {
-    for (const { id } of local[listKey] || []) {
+    for (const { id, sent } of local[listKey] || []) {
+      if (sent) continue;
       // Read again each time: it may have been undone or deleted while the last one was being sent.
       await reportListUpdate;
       const latest = await chrome.storage.local.get([listKey]);
       const report = (latest[listKey] || []).find((saved) => saved.id === id);
-      if (!report || report.sent || Date.now() - Date.parse(report.timestamp) < holdMs) continue;
+      if (!report || Date.now() - Date.parse(report.timestamp) < holdMs) continue;
       if (!(await sendReport({ ...report, kind }, target))) {
         await chrome.storage.local.set({ [REPORT_RETRY_AT_KEY]: Date.now() + REPORT_RETRY_DELAY_MS });
         return;

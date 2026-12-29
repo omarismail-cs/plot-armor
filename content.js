@@ -1084,7 +1084,9 @@ function showMissedSpoilerButton(container) {
         else missedReportIds.set(container, { id: response.data.id, text, savedAt: Date.now() });
         render();
       })
-      .catch(() => setReportButtonState(button, "Couldn't save", "reported", "reported-error"));
+      .catch(() =>
+        setReportButtonState(button, isUndo ? "Couldn't remove" : "Couldn't save", "reported", "reported-error")
+      );
   });
   missedReport = { container, button };
   placeReportButton(container, button, { isQuiet: true });
@@ -1578,7 +1580,9 @@ function normalizeHeadingText(value) {
 function getPrecedingContext(container) {
   if (isYouTubeHost()) {
     // "I can't believe she did that" only makes sense next to the video it is about.
-    const title = collapseWhitespace(document.querySelector(`${YOUTUBE_WATCH_TITLE_SELECTOR} h1`)?.textContent);
+    // YouTube keeps the last video's page, hidden, while Shorts or a channel is open: that title is not theirs.
+    const page = container.closest("ytd-watch-flexy:not([hidden])") || (document.querySelector("ytd-watch-flexy") ? null : document);
+    const title = collapseWhitespace(page?.querySelector(`${YOUTUBE_WATCH_TITLE_SELECTOR} h1`)?.textContent);
     const isAboutVideo = !container.matches(`${YOUTUBE_CARD_SELECTOR}, ${YOUTUBE_WATCH_TITLE_SELECTOR}`);
     return isAboutVideo && title ? `Video title: ${title}`.slice(0, 250) : "";
   }
@@ -1957,7 +1961,9 @@ function refreshChangedYouTubeContainers() {
   changedYouTubeContainers.clear();
   if (observersStopped) return;
   // Comments and the description are checked together with the video's title.
-  if (changed.some((container) => container.matches(YOUTUBE_WATCH_TITLE_SELECTOR))) {
+  const isNewTitle = (container) =>
+    container.matches(YOUTUBE_WATCH_TITLE_SELECTOR) && youtubeCheckedContent.get(container) !== getYouTubeContent(container);
+  if (changed.some(isNewTitle)) {
     changed.push(...document.querySelectorAll(`${YOUTUBE_COMMENT_SELECTOR}, ${YOUTUBE_WATCH_DESCRIPTION_SELECTOR}`));
   }
   changed.forEach((container) => {
@@ -1971,7 +1977,8 @@ function refreshChangedYouTubeContainers() {
     lastVerdicts.delete(container);
     container.removeAttribute(PROCESSED_ATTR);
     container.removeAttribute(CHECK_FAILED_ATTR);
-    if (container.getAttribute(VISIBLE_ATTR) !== "0") enqueueEvaluation(container, true);
+    // Not seen yet, as in a background tab: the observer queues it once it comes near the screen.
+    if (container.getAttribute(VISIBLE_ATTR) === "1") enqueueEvaluation(container, true);
   });
 }
 
