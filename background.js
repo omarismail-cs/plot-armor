@@ -1564,7 +1564,7 @@ async function handleShowAdded(showName, tmdbSelection = null, isCurrent = () =>
   };
 }
 
-/** The latest running build of each title: { tmdbId, result } */
+/** The latest running build of each title: { tmdbId, keyVersion, isRetry, result } */
 const storyBuilds = new Map();
 /** When a story graph next needs a retry. 0 means look now. */
 let nextStoryCheckAt = 0;
@@ -1575,31 +1575,42 @@ function buildStory(showName, tmdbSelection, isRetry = false) {
   const tmdbId = tmdbSelection?.id;
   const running = storyBuilds.get(showName);
   // Added again during its retry: the same work is already being done.
-  if (running && running.tmdbId === tmdbId && running.keyVersion === keyVersion) return running.result;
-  const build = { tmdbId, keyVersion };
+  if (running && running.tmdbId === tmdbId && running.keyVersion === keyVersion) {
+    if (running.isRetry && !isRetry) {
+      // The user asked for it, so the retries start over if it fails.
+      running.isRetry = false;
+      void setStoryRetry(showName, running, () => ({ attempts: 0, nextAt: Date.now() + STORY_RETRY_DELAYS_MS[0] }));
+    }
+    return running.result;
+  }
+  const build = { tmdbId, keyVersion, isRetry };
   storyBuilds.set(showName, build);
-  build.result = runStoryBuild(showName, tmdbSelection, isRetry, build);
+  build.result = runStoryBuild(showName, tmdbSelection, build);
   return build.result;
 }
 
-async function runStoryBuild(showName, tmdbSelection, isRetry, build) {
-  // A newer build or a removal has the last word.
+/** `getRetry(attempts)` returns the new record, null to remove it, or false to leave it. */
+function setStoryRetry(showName, build, getRetry) {
+  return updatePerShow(STORY_RETRIES_KEY, (retries) => {
+    // A newer build or a removal has the last word.
+    if (storyBuilds.get(showName) !== build) return false;
+    const retry = getRetry(retries[showName]?.attempts || 0);
+    if (retry === false) return false;
+    if (retry) retries[showName] = retry;
+    else delete retries[showName];
+  });
+}
+
+async function runStoryBuild(showName, tmdbSelection, build) {
   const isCurrent = () => storyBuilds.get(showName) === build;
-  const setRetry = (getRetry) =>
-    updatePerShow(STORY_RETRIES_KEY, (retries) => {
-      if (!isCurrent()) return false;
-      const retry = getRetry(retries[showName]?.attempts || 0);
-      if (retry === false) return false;
-      if (retry) retries[showName] = retry;
-      else delete retries[showName];
-    });
+  const setRetry = (getRetry) => setStoryRetry(showName, build, getRetry);
   let attemptsBefore = 0;
   acquireServiceWorkerKeepAlive();
   try {
     // Saved before the build, so one that is cut off halfway counts too.
     await setRetry((attempts) => {
-      attemptsBefore = isRetry ? attempts : 0;
-      const used = isRetry ? attempts + 1 : 0;
+      attemptsBefore = attempts;
+      const used = build.isRetry ? attempts + 1 : 0;
       return { attempts: used, nextAt: used < STORY_RETRY_DELAYS_MS.length ? Date.now() + STORY_RETRY_DELAYS_MS[used] : null };
     });
     const result = await handleShowAdded(showName, tmdbSelection, isCurrent);
@@ -1609,7 +1620,11 @@ async function runStoryBuild(showName, tmdbSelection, isRetry, build) {
     } else if (FREE_STORY_FAILURES.includes(result.issue)) {
       // With a new key it is already set to be tried again now.
       await setRetry(
-        () => build.keyVersion === keyVersion && { attempts: attemptsBefore, nextAt: Date.now() + 60 * MINUTE_MS }
+        () =>
+          build.keyVersion === keyVersion && {
+            attempts: build.isRetry ? attemptsBefore : 0,
+            nextAt: Date.now() + 60 * MINUTE_MS,
+          }
       );
     }
     return result;
@@ -1656,9 +1671,9 @@ async function retryMissingStories() {
       nextStoryCheckAt = Infinity;
       next = await findStoryToRetry();
       if (next.showName) await buildStory(next.showName, next.tmdbSelection, true);
-    } while (next.showName);
-    // Still Infinity unless something changed meanwhile, which needs another look.
-    if (nextStoryCheckAt === Infinity) nextStoryCheckAt = next.nextAt;
+      // 0 means something changed meanwhile, which needs another look.
+    } while (next.showName || nextStoryCheckAt === 0);
+    nextStoryCheckAt = next.nextAt;
   } catch (error) {
     nextStoryCheckAt = Date.now() + MINUTE_MS;
     console.warn(`${LOG_PREFIX} could not retry story graphs`, normalizeUnknownError(error));

@@ -243,6 +243,39 @@ test("adding a title again during its retry does not pay twice", async () => {
   assert.equal(retries(), undefined);
 });
 
+test("adding a title again during its last retry starts the retries over", async () => {
+  for (const [status, minutes] of [[400, 10], [401, 60]]) {
+    const { bg, requests, retries } = loadWithRetry({
+      retry: { attempts: 3, nextAt: 1 },
+      openAi: async () => {
+        await wait(40);
+        return httpError(status);
+      },
+    });
+    await wait(15);
+    assert.equal(retries().nextAt, null, "this was the last one");
+    await addShow(bg, 7);
+    await wait(20);
+    assert.equal(requests.length, 1);
+    assert.equal(retries().attempts, 0);
+    assert.equal(minutesAway(retries().nextAt), minutes);
+  }
+});
+
+test("turning a title on while retries are being looked up is noticed", async () => {
+  const slowRead = {};
+  const { bg, requests } = loadWithRetry({ active: false, slowRead, openAi: async () => openAiReply(GOOD_GRAPH) });
+  await wait(30);
+  Object.assign(slowRead, { key: "showContexts", ms: 40 });
+  bg.changeSync({ protectedShows: {} });
+  await wait(15);
+  bg.sync.activeProtectedShows.Show = true;
+  bg.changeSync({ activeProtectedShows: {} });
+  await wait(100);
+  assert.equal(slowRead.key, "", "the read was held back");
+  assert.equal(requests.length, 1);
+});
+
 test("a slow retry does not replace what the user picked meanwhile", async () => {
   for (const lateReply of [openAiReply(GOOD_GRAPH), openAiReply({}), httpError(401)]) {
     let calls = 0;

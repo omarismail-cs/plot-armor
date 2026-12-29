@@ -1806,7 +1806,10 @@ function pumpEvaluationQueue() {
     if (!next || !next.isConnected) continue;
     const logical = resolvePlotArmorContainer(next);
     if (logical.getAttribute(PROCESSED_ATTR) === "1") continue;
-    if (wasPlotArmorUserRevealed(logical)) continue;
+    if (wasPlotArmorUserRevealed(logical)) {
+      removeKeptBlur(logical);
+      continue;
+    }
 
     activeEvaluations += 1;
     void evaluateContainer(next).finally(() => {
@@ -1820,7 +1823,10 @@ function enqueueEvaluation(container, priority = false) {
   if (!(container instanceof Element)) return;
   const logical = resolvePlotArmorContainer(container);
   if (logical.getAttribute(PROCESSED_ATTR) === "1") return;
-  if (wasPlotArmorUserRevealed(logical)) return;
+  if (wasPlotArmorUserRevealed(logical)) {
+    removeKeptBlur(logical);
+    return;
+  }
   if (queuedContainers.has(container)) {
     // Already queued — if now high priority, move to front.
     if (priority) {
