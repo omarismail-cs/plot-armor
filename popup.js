@@ -143,25 +143,23 @@ function gaveUpOnStory(show) {
   return isShowActive(show) && Boolean(storyRetries[show]) && !storyRetries[show].nextAt;
 }
 
-/** `text` fits on one line, `hint` explains it when pointed at. */
+/** `text` fits on one line together with the reference code, `hint` explains it when pointed at. */
 function showStatus(show) {
   if (pendingKeywordSync.has(show)) return { text: "Getting story…" };
   if (!isShowActive(show)) return { text: "Paused" };
   const retry = storyRetries[show];
   if (!retry) return { text: "On" };
-  if (!retry.nextAt) return { text: "Failed. Add it again.", hint: "Couldn't get this title's story. Add it again to retry." };
+  if (!retry.nextAt) return { text: "Add it again", hint: "Couldn't get this title's story. Add it again to retry." };
   if (retry.isEmpty)
     return { text: "No story yet", hint: "This title may not be out yet. Plot Armor checks again every week." };
-  return { text: "Story not ready yet", hint: "Plot Armor will try again soon." };
+  return { text: "Not ready yet", hint: "Plot Armor will try again soon." };
 }
 
 function fillStatus(element, show) {
   const { text, hint = "" } = showStatus(show);
   element.textContent = text;
   element.title = hint;
-  // Only beside a short status: the code takes up room even while it is hidden.
-  if (storyRetries[show] && isShowActive(show)) delete element.dataset.ref;
-  else element.dataset.ref = refIdForShow(show);
+  element.dataset.ref = refIdForShow(show);
 }
 
 function updateListHead(shows) {
