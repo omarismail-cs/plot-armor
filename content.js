@@ -1668,7 +1668,12 @@ async function evaluateContainer(container) {
   if (!(container instanceof Element)) return;
   const logical = resolvePlotArmorContainer(container);
   if (logical.getAttribute(PROCESSED_ATTR) === "1") return;
-  if (isYouTubeHost()) youtubeCheckedContent.set(logical, getYouTubeContent(logical));
+  if (isYouTubeHost()) {
+    youtubeCheckedContent.set(logical, getYouTubeContent(logical));
+    // Checked without the title, or with another one: compare everything when the title next changes.
+    const isAboutVideo = logical.matches(`${YOUTUBE_COMMENT_SELECTOR}, ${YOUTUBE_WATCH_DESCRIPTION_SELECTOR}`);
+    if (isAboutVideo && getYouTubeWatchTitle(logical) !== lastWatchTitle) lastWatchTitle = "";
+  }
   if (wasPlotArmorUserRevealed(logical)) {
     logical.setAttribute(PROCESSED_ATTR, "1");
     return;
@@ -1739,6 +1744,10 @@ async function evaluateContainer(container) {
     }
 
     if (!isStale() && verdict) lastVerdicts.set(logical, verdict);
+    // A YouTube blur can stay on during a recheck. This answer replaces it.
+    if (isYouTubeHost() && !isStale() && verdict && !checkFailed && getPlotArmorBlurSurface(logical).classList.contains(BLUR_CLASS)) {
+      revealContainer(logical, { skipReport: true });
+    }
 
     if (isStale()) {
       debugLog("skip blur: stale evaluation after reveal or shield list change");
@@ -1989,10 +1998,13 @@ function refreshChangedYouTubeContainers() {
   changed.forEach((container) => {
     if (!container.isConnected || !observedContainers.has(container)) return;
     const content = getYouTubeContent(container);
-    if (youtubeCheckedContent.get(container) === content) return;
+    const checkedContent = youtubeCheckedContent.get(container);
+    if (checkedContent === content) return;
     youtubeCheckedContent.set(container, content);
     invalidateContainerEvaluations(container);
-    revealContainer(container, { skipReport: true });
+    // Same words under a new title: keep a blur until the new check answers, so nothing flashes.
+    const isSameText = checkedContent?.split("\n").pop() === content.split("\n").pop();
+    if (!isSameText || wasPlotArmorUserRevealed(container)) revealContainer(container, { skipReport: true });
     if (missedReport.container === container) clearMissedSpoilerButton();
     lastVerdicts.delete(container);
     container.removeAttribute(PROCESSED_ATTR);

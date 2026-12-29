@@ -73,6 +73,7 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
   return {
     ...sandbox.api,
     local,
+    sync,
     graphWrites: () => writes,
     badge: () => badge,
     sendMessage: (message) =>
@@ -108,6 +109,122 @@ test("removing one title while another is being added sticks", async () => {
   });
   await Promise.all([bg.handleShowAdded("New"), bg.handleShowRemoved("Old")]);
   assert.deepEqual(Object.keys(bg.local.showContexts), ["New"]);
+});
+
+/** A background worker whose list has one title, with the retry due now unless told otherwise. */
+function loadWithRetry({ retry = { attempts: 0, nextAt: 1 }, active = true, contexts = {}, ...options }) {
+  const requests = [];
+  const bg = loadBackground({
+    local: { showContexts: contexts, ...(retry && { storyRetries: { Show: retry } }) },
+    sync: { protectedShows: ["Show"], activeProtectedShows: { Show: active }, showTmdbIds: { Show: { id: 7, mediaType: "tv" } } },
+    seasons: 1,
+    ...options,
+    openAi: async (body) => {
+      requests.push(body);
+      return options.openAi(body);
+    },
+  });
+  return { bg, requests, retries: () => bg.local.storyRetries.Show };
+}
+const minutesAway = (time) => Math.round((time - Date.now()) / 60_000);
+
+test("a missing story graph is built again without the user", async () => {
+  const { bg, requests, retries } = loadWithRetry({ openAi: async () => openAiReply(GOOD_GRAPH) });
+  await wait(50);
+  assert.equal(requests.length, 1);
+  assert.deepEqual([...bg.local.showContexts.Show.key_characters], GOOD_GRAPH.key_characters);
+  assert.equal(retries(), undefined);
+});
+
+test("failed story graphs are retried later and later, then never again", async () => {
+  for (const [attempts, minutes] of [[0, 60], [1, 360], [2, 1440], [3, null]]) {
+    const { requests, retries } = loadWithRetry({ retry: { attempts, nextAt: 1 }, openAi: async () => httpError(400) });
+    await wait(50);
+    assert.equal(requests.length, 1);
+    assert.equal(retries().attempts, attempts + 1);
+    assert.equal(retries().nextAt && minutesAway(retries().nextAt), minutes);
+  }
+  const { requests } = loadWithRetry({ retry: { attempts: 4, nextAt: null }, openAi: async () => openAiReply(GOOD_GRAPH) });
+  await wait(50);
+  assert.equal(requests.length, 0);
+});
+
+test("an empty account does not use up a story graph retry", async () => {
+  const { retries } = loadWithRetry({
+    retry: { attempts: 2, nextAt: 1 },
+    openAi: async () => ({ ...httpError(429), text: async () => "insufficient_quota", clone: () => ({ text: async () => "insufficient_quota" }) }),
+  });
+  await wait(50);
+  assert.equal(retries().attempts, 2);
+  assert.equal(minutesAway(retries().nextAt), 60);
+});
+
+test("a new key retries a story graph that had been given up on", async () => {
+  const { bg, requests, retries } = loadWithRetry({
+    retry: { attempts: 4, nextAt: null },
+    openAi: async () => openAiReply(GOOD_GRAPH),
+  });
+  await bg.saveKey("new");
+  await wait(50);
+  assert.equal(requests.length, 1);
+  assert.equal(retries(), undefined);
+});
+
+test("story graphs are not built for paused titles or ones that already have one", async () => {
+  const paused = loadWithRetry({ active: false, openAi: async () => openAiReply(GOOD_GRAPH) });
+  const known = loadWithRetry({ retry: null, contexts: { Show: GOOD_GRAPH }, openAi: async () => openAiReply(GOOD_GRAPH) });
+  await wait(50);
+  assert.equal(paused.requests.length + known.requests.length, 0);
+});
+
+test("a title without a story graph waits before its first try, in case it is just being added", async () => {
+  const { requests, retries } = loadWithRetry({ retry: null, openAi: async () => openAiReply(GOOD_GRAPH) });
+  await wait(50);
+  assert.equal(requests.length, 0);
+  assert.equal(minutesAway(retries().nextAt), 2);
+});
+
+test("a title the AI does not know is not asked about again", async () => {
+  const { requests, retries } = loadWithRetry({ openAi: async () => openAiReply({}) });
+  await wait(50);
+  assert.equal(requests.length, 1);
+  assert.equal(retries().nextAt, null);
+});
+
+test("many posts at once start one retry", async () => {
+  const { bg, requests } = loadWithRetry({
+    openAi: async () => {
+      await wait(30);
+      return openAiReply(GOOD_GRAPH);
+    },
+  });
+  const check = { type: "SEMANTIC_CHECK", textToAnalyze: "A calm day in the garden with nothing to see." };
+  await Promise.all(Array.from({ length: 20 }, () => bg.sendMessage(check)));
+  await wait(100);
+  assert.equal(requests.length, 1);
+});
+
+test("removing a title during its retry leaves nothing behind", async () => {
+  const { bg, retries } = loadWithRetry({
+    openAi: async () => {
+      await wait(40);
+      return httpError(400);
+    },
+  });
+  await wait(15);
+  bg.sync.protectedShows = [];
+  await bg.sendMessage({ type: "SHOW_REMOVED", showName: "Show" });
+  await wait(100);
+  assert.equal(retries(), undefined);
+  assert.equal(bg.local.showContexts.Show, undefined);
+});
+
+test("a failed add is remembered for a retry", async () => {
+  const bg = loadBackground({ sync: { protectedShows: ["Show"] }, openAi: async () => httpError(400) });
+  await bg.sendMessage({ type: "SHOW_ADDED", showName: "Show", tmdbSelection: { id: 7, mediaType: "movie" } });
+  await wait(20);
+  assert.equal(bg.local.storyRetries.Show.attempts, 0);
+  assert.equal(minutesAway(bg.local.storyRetries.Show.nextAt), 10);
 });
 
 test("a failed re-add keeps the existing story graph and reports it", async () => {
@@ -407,6 +524,16 @@ test("a post OpenAI refuses does not count against the AI when another title was
   await wait(20);
   assert.equal(verdict.issue, "rejected");
   assert.ok(!bg.local.judgeFailures);
+});
+
+test("a few refused posts do not look like an outage, many in a row do", async () => {
+  const bg = loadBackground({ openAi: async () => httpError(400) });
+  for (let i = 0; i < 5; i += 1) await checkPost(bg);
+  await wait(20);
+  assert.ok(!bg.local.protectionIssue);
+  for (let i = 0; i < 7; i += 1) await checkPost(bg);
+  await wait(20);
+  assert.equal(bg.local.protectionIssue, "unreachable");
 });
 
 test("a retired model is reported", async () => {

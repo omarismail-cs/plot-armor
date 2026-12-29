@@ -10,6 +10,18 @@ const STORY_GRAPH_TIMEOUT_MS = 90_000;
 const LOOKUP_TIMEOUT_MS = 15_000;
 // A single dropped request is normal; warn only when the AI stays out of reach.
 const UNREACHABLE_FAILURES_BEFORE_WARNING = 3;
+/** OpenAI refusing one post is usually about that post, so it takes 12 in a row to look like an outage. */
+const REFUSAL_WEIGHT = 0.25;
+
+/** Titles whose story graph is missing or incomplete: { attempts, nextAt }. `nextAt` is null once it stops trying. */
+const STORY_RETRIES_KEY = "storyRetries";
+const MINUTE_MS = 60 * 1000;
+/** Each retry can cost several AI calls, so there is one per entry and then no more. */
+const STORY_RETRY_DELAYS_MS = [10 * MINUTE_MS, 60 * MINUTE_MS, 6 * 60 * MINUTE_MS, 24 * 60 * MINUTE_MS];
+/** These fail before anything is charged, so they do not use up a retry. */
+const FREE_STORY_FAILURES = ["no-key", "bad-key", "no-credit"];
+/** A title without a story graph may be one that is being added this moment. */
+const NEW_STORY_WAIT_MS = 2 * MINUTE_MS;
 const SPOILER_CONFIDENCE_THRESHOLD = 0.58;
 const MIN_CONFIDENCE_FLOOR = 0.4;
 const DETECTOR_VERSION = "v15.18";
@@ -861,7 +873,8 @@ function reportJudgeHealth(error = null, version = keyVersion) {
       const stored = await chrome.storage.local.get([PROTECTION_ISSUE_KEY, JUDGE_FAILURES_KEY]);
       const storedIssue = stored[PROTECTION_ISSUE_KEY] || "";
       const storedFailures = stored[JUDGE_FAILURES_KEY] || 0;
-      const failures = error ? Math.min(storedFailures + 1, UNREACHABLE_FAILURES_BEFORE_WARNING) : 0;
+      const weight = error?.issue === "rejected" ? REFUSAL_WEIGHT : 1;
+      const failures = error ? Math.min(storedFailures + weight, UNREACHABLE_FAILURES_BEFORE_WARNING) : 0;
       let issue = !error ? "" : !error.issue || error.issue === "rejected" ? "unreachable" : error.issue;
       if (issue === "unreachable" && failures < UNREACHABLE_FAILURES_BEFORE_WARNING) issue = storedIssue;
       if (issue === storedIssue && failures === storedFailures) return;
@@ -1417,25 +1430,24 @@ Return a JSON object with exactly these keys:
   return parseStoryGraph(parsed);
 }
 
-let showContextsWrite = Promise.resolve();
+let perShowWrite = Promise.resolve();
 
 /**
- * Story graphs share one storage key and take many seconds to build, so each change
+ * All titles share one storage key and a story graph takes many seconds to build, so each change
  * re-reads the latest copy and waits its turn. Otherwise two adds overwrite each other.
  * `change` can return false to leave storage untouched.
  */
-function updateShowContexts(change) {
-  const write = showContextsWrite.then(async () => {
-    const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY]);
-    const showContexts = local[SHOW_CONTEXTS_KEY] || {};
-    if (change(showContexts) !== false) {
-      await chrome.storage.local.set({ [SHOW_CONTEXTS_KEY]: showContexts });
-    }
-    return showContexts;
+function updatePerShow(key, change) {
+  const write = perShowWrite.then(async () => {
+    const byShow = (await chrome.storage.local.get([key]))[key] || {};
+    if (change(byShow) !== false) await chrome.storage.local.set({ [key]: byShow });
+    return byShow;
   });
-  showContextsWrite = write.catch(() => {});
+  perShowWrite = write.catch(() => {});
   return write;
 }
+
+const updateShowContexts = (change) => updatePerShow(SHOW_CONTEXTS_KEY, change);
 
 function hasStoryGraph(showContext) {
   return Boolean(showContext?.key_characters?.length || showContext?.character_deaths?.length);
@@ -1542,12 +1554,107 @@ async function handleShowAdded(showName, tmdbSelection = null) {
     tmdbGrounded: Boolean(tmdbContext),
     incomplete,
   });
-  return { showName, tmdbGrounded: Boolean(tmdbContext), incomplete };
+  return {
+    showName,
+    tmdbGrounded: Boolean(tmdbContext),
+    incomplete,
+    isEmpty: !hasStoryGraph(context),
+    issue: aiError?.issue || "",
+  };
+}
+
+const storyBuildsRunning = new Set();
+/** When a story graph next needs a retry. 0 means look now. */
+let nextStoryCheckAt = 0;
+let isRetryingStories = false;
+
+/** Builds a story graph and remembers to try again when that fails. */
+async function buildStory(showName, tmdbSelection, isRetry = false) {
+  const removalsAtStart = showRemovals.get(showName);
+  const setRetry = (getRetry) =>
+    updatePerShow(STORY_RETRIES_KEY, (retries) => {
+      if (showRemovals.get(showName) !== removalsAtStart) return false;
+      const retry = getRetry(retries[showName]?.attempts || 0);
+      if (retry) retries[showName] = retry;
+      else delete retries[showName];
+    });
+  let attemptsBefore = 0;
+  storyBuildsRunning.add(showName);
+  acquireServiceWorkerKeepAlive();
+  try {
+    // Saved before the build, so one that is cut off halfway counts too.
+    await setRetry((attempts) => {
+      attemptsBefore = isRetry ? attempts : 0;
+      const used = isRetry ? attempts + 1 : 0;
+      return { attempts: used, nextAt: used < STORY_RETRY_DELAYS_MS.length ? Date.now() + STORY_RETRY_DELAYS_MS[used] : null };
+    });
+    const result = await handleShowAdded(showName, tmdbSelection);
+    if (!result.incomplete) {
+      // An empty answer means the AI does not know this title. Asking again would not help.
+      await setRetry((attempts) => (result.isEmpty ? { attempts, nextAt: null } : null));
+    } else if (FREE_STORY_FAILURES.includes(result.issue)) {
+      await setRetry(() => ({ attempts: attemptsBefore, nextAt: Date.now() + 60 * MINUTE_MS }));
+    }
+    return result;
+  } finally {
+    storyBuildsRunning.delete(showName);
+    nextStoryCheckAt = 0;
+    releaseServiceWorkerKeepAlive();
+  }
+}
+
+/** The next title to retry now, if any. Also notes titles that never got a story graph, as on a second computer. */
+async function findStoryToRetry() {
+  const sync = await chrome.storage.sync.get(["protectedShows", "activeProtectedShows", "showTmdbIds"]);
+  const shows = sync.protectedShows || [];
+  const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY]);
+  const contexts = local[SHOW_CONTEXTS_KEY] || {};
+  const retries = await updatePerShow(STORY_RETRIES_KEY, (saved) => {
+    const removed = Object.keys(saved).filter((show) => !shows.includes(show));
+    const unknown = shows.filter((show) => !saved[show] && !hasStoryGraph(contexts[show]));
+    removed.forEach((show) => delete saved[show]);
+    unknown.forEach((show) => (saved[show] = { attempts: 0, nextAt: Date.now() + NEW_STORY_WAIT_MS }));
+    return removed.length + unknown.length > 0;
+  });
+  const waiting = shows.filter(
+    (show) => retries[show]?.nextAt && sync.activeProtectedShows?.[show] !== false && !storyBuildsRunning.has(show)
+  );
+  const showName = waiting.find((show) => retries[show].nextAt <= Date.now());
+  return {
+    showName,
+    tmdbSelection: sync.showTmdbIds?.[showName] || null,
+    nextAt: Math.min(...waiting.map((show) => retries[show].nextAt)),
+  };
+}
+
+/** Called for every checked post, so it returns at once when nothing is due. */
+async function retryMissingStories() {
+  if (isRetryingStories || Date.now() < nextStoryCheckAt) return;
+  isRetryingStories = true;
+  try {
+    let next;
+    do {
+      nextStoryCheckAt = Infinity;
+      next = await findStoryToRetry();
+      if (next.showName) await buildStory(next.showName, next.tmdbSelection, true);
+    } while (next.showName);
+    // Still Infinity unless something changed meanwhile, which needs another look.
+    if (nextStoryCheckAt === Infinity) nextStoryCheckAt = next.nextAt;
+  } catch (error) {
+    nextStoryCheckAt = Date.now() + MINUTE_MS;
+    console.warn(`${LOG_PREFIX} could not retry story graphs`, normalizeUnknownError(error));
+  } finally {
+    isRetryingStories = false;
+  }
 }
 
 async function handleShowRemoved(showName) {
   debugLog(`${LOG_PREFIX} SHOW_REMOVED received`, { showName });
   showRemovals.set(showName, (showRemovals.get(showName) || 0) + 1);
+  await updatePerShow(STORY_RETRIES_KEY, (retries) => {
+    if (!retries[showName]) return false;
+    delete retries[showName];
+  });
   const showContexts = await updateShowContexts((contexts) => {
     delete contexts[showName];
   });
@@ -2466,11 +2573,24 @@ async function handleSemanticCheck(
 }
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === "sync" && (changes.protectedShows || changes.activeProtectedShows)) {
+    nextStoryCheckAt = 0;
+    void retryMissingStories();
+  }
   // A changed key gets a fresh start; the next failed check brings the warning back.
   if (areaName !== "local" || !changes.OPENAI_API_KEY) return;
   keyVersion += 1;
   void reportJudgeHealth();
+  void updatePerShow(STORY_RETRIES_KEY, (retries) => {
+    const shows = Object.keys(retries).filter((show) => !storyBuildsRunning.has(show));
+    shows.forEach((show) => (retries[show] = { attempts: 0, nextAt: Date.now() }));
+    return shows.length > 0;
+  }).then(() => {
+    nextStoryCheckAt = 0;
+    return retryMissingStories();
+  });
 });
+void retryMissingStories();
 
 // The badge does not survive a browser restart, but the stored issue does.
 healthUpdate = chrome.storage.local
@@ -2582,13 +2702,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   });
 
   (async () => {
-    if (type === "SHOW_ADDED" && showName) {
-      acquireServiceWorkerKeepAlive();
-      return handleShowAdded(showName, message?.tmdbSelection).finally(releaseServiceWorkerKeepAlive);
-    }
+    if (type === "SHOW_ADDED" && showName) return buildStory(showName, message?.tmdbSelection);
     if (type === "SHOW_REMOVED" && showName) return handleShowRemoved(showName);
     if (type === "TMDB_SEARCH") return { results: await searchTmdbTitles(message?.query) };
     if (type === "SEMANTIC_CHECK") {
+      void retryMissingStories();
       return handleSemanticCheck(
         textToAnalyze,
         sender?.url || "",
