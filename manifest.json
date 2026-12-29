@@ -3,7 +3,7 @@
   "name": "Plot Armor",
   "version": "0.1.0",
   "description": "TMDB-backed browsing spoiler blur with local + semantic checks (MV3).",
-  "permissions": ["activeTab", "storage", "scripting"],
+  "permissions": ["storage"],
   "host_permissions": [
     "https://api.openai.com/*",
     "https://api.themoviedb.org/*",

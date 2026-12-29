@@ -130,7 +130,7 @@ The first runs the fixture suite against the detection engine, the second checks
 
 ## Privacy
 
-When local rules can't decide, a snippet of the page text is sent to OpenAI for classification. API keys are stored in your browser and sent only to the API they belong to. Reports are saved in your browser, and copied to a report server only if you configure one in `.env`.
+When local rules can't decide, a snippet of the page text is sent to OpenAI for classification. API keys are stored in your browser and sent only to the API they belong to. Reports are saved in your browser, and copied to a report server only if you configure one in `.env`. That copy leaves out the part of the page address that can hold private details. Websites cannot read your keys, reports or titles' story info from the extension.
 
 <div align="center">
   <br />

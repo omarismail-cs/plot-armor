@@ -46,6 +46,7 @@ function memoryStorageArea(store) {
       });
       return out;
     },
+    async setAccessLevel() {},
     async set(values) {
       Object.assign(store, structuredClone(values));
     },
@@ -81,6 +82,7 @@ function loadBackground() {
       storage: {
         local: memoryStorageArea(local),
         sync: memoryStorageArea({}),
+        session: memoryStorageArea({}),
         onChanged: { addListener() {} },
       },
       runtime: {
