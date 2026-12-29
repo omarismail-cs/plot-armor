@@ -1577,12 +1577,16 @@ function normalizeHeadingText(value) {
   return collapseWhitespace(value).slice(0, 80);
 }
 
+/** YouTube keeps the last video's page, hidden, while Shorts or a channel is open: that title is not theirs. */
+function getYouTubeWatchTitle(container) {
+  const page = container.closest("ytd-watch-flexy:not([hidden])") || (document.querySelector("ytd-watch-flexy") ? null : document);
+  return collapseWhitespace(page?.querySelector(`${YOUTUBE_WATCH_TITLE_SELECTOR} h1`)?.textContent);
+}
+
 function getPrecedingContext(container) {
   if (isYouTubeHost()) {
     // "I can't believe she did that" only makes sense next to the video it is about.
-    // YouTube keeps the last video's page, hidden, while Shorts or a channel is open: that title is not theirs.
-    const page = container.closest("ytd-watch-flexy:not([hidden])") || (document.querySelector("ytd-watch-flexy") ? null : document);
-    const title = collapseWhitespace(page?.querySelector(`${YOUTUBE_WATCH_TITLE_SELECTOR} h1`)?.textContent);
+    const title = getYouTubeWatchTitle(container);
     const isAboutVideo = !container.matches(`${YOUTUBE_CARD_SELECTOR}, ${YOUTUBE_WATCH_TITLE_SELECTOR}`);
     return isAboutVideo && title ? `Video title: ${title}`.slice(0, 250) : "";
   }
@@ -1845,6 +1849,8 @@ const intersectionObserver = new IntersectionObserver(
         // Enqueue immediately with priority so content the user can actually
         // see is processed before off-screen paragraphs already in the queue.
         enqueueEvaluation(container, true);
+        // Back on screen, maybe under another title than the one it was checked with.
+        if (youtubeCheckedContent.has(container)) queueYouTubeRefresh(container);
       } else {
         container.setAttribute(VISIBLE_ATTR, "0");
         visibleContainers.delete(container);
@@ -1863,13 +1869,17 @@ function observeContainer(container) {
   if (observedContainers.has(container)) return;
   observedContainers.add(container);
   intersectionObserver.observe(container);
+  // The description and comments may have been checked before their title was there.
+  if (isYouTubeHost() && container.matches(YOUTUBE_WATCH_TITLE_SELECTOR)) queueYouTubeRefresh(container);
   // Eagerly queue near-viewport nodes so blur decisions can land before users
   // visually scan the line/card.
   const rect = container.getBoundingClientRect();
   const viewHeight = window.innerHeight || document.documentElement?.clientHeight || 0;
   if (viewHeight > 0) {
     const nearViewport = rect.bottom >= -PREFETCH_MARGIN_PX && rect.top <= viewHeight + PREFETCH_MARGIN_PX;
-    if (nearViewport) enqueueEvaluation(container, true);
+    // A page YouTube keeps hidden measures 0 by 0 at the top left. The observer queues it once it is shown.
+    const isHidden = isYouTubeHost() && !rect.width && !rect.height;
+    if (nearViewport && !isHidden) enqueueEvaluation(container, true);
   }
 }
 
@@ -1953,6 +1963,13 @@ function shutdownObservers() {
 
 const changedYouTubeContainers = new Set();
 let youtubeRefreshTimer = null;
+/** The video title that the description and comments were last compared with. */
+let lastWatchTitle = "";
+
+function queueYouTubeRefresh(container) {
+  changedYouTubeContainers.add(container);
+  if (youtubeRefreshTimer == null) youtubeRefreshTimer = setTimeout(refreshChangedYouTubeContainers, DEBOUNCE_MS);
+}
 
 /** YouTube fills existing nodes with new videos and comments, so a finished check can go out of date. */
 function refreshChangedYouTubeContainers() {
@@ -1961,9 +1978,12 @@ function refreshChangedYouTubeContainers() {
   changedYouTubeContainers.clear();
   if (observersStopped) return;
   // Comments and the description are checked together with the video's title.
-  const isNewTitle = (container) =>
-    container.matches(YOUTUBE_WATCH_TITLE_SELECTOR) && youtubeCheckedContent.get(container) !== getYouTubeContent(container);
-  if (changed.some(isNewTitle)) {
+  const watchTitle = changed
+    .filter((container) => container.matches(YOUTUBE_WATCH_TITLE_SELECTOR))
+    .map(getYouTubeWatchTitle)
+    .find(Boolean);
+  if (watchTitle && watchTitle !== lastWatchTitle) {
+    lastWatchTitle = watchTitle;
     changed.push(...document.querySelectorAll(`${YOUTUBE_COMMENT_SELECTOR}, ${YOUTUBE_WATCH_DESCRIPTION_SELECTOR}`));
   }
   changed.forEach((container) => {
@@ -1985,8 +2005,7 @@ function refreshChangedYouTubeContainers() {
 function noteYouTubeChange(node) {
   const element = node instanceof Element ? node : node.parentElement;
   if (!element?.closest(getCandidateSelector())) return;
-  changedYouTubeContainers.add(resolvePlotArmorContainer(element));
-  if (youtubeRefreshTimer == null) youtubeRefreshTimer = setTimeout(refreshChangedYouTubeContainers, DEBOUNCE_MS);
+  queueYouTubeRefresh(resolvePlotArmorContainer(element));
 }
 
 const mutationObserver = new MutationObserver((mutations) => {
