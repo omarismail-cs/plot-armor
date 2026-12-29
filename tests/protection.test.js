@@ -80,6 +80,7 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
     },
   };
   vm.createContext(sandbox);
+  vm.runInContext("{ const now = Date.now; globalThis.skippedMs = 0; Date.now = () => now() + skippedMs; }", sandbox);
   vm.runInContext(`${readSource("background.js")};globalThis.api = { handleShowAdded, handleShowRemoved, handleSemanticCheck };`, sandbox);
   return {
     ...sandbox.api,
@@ -89,6 +90,7 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
     badge: () => badge,
     sendMessage: (message) =>
       new Promise((resolve) => assert.equal(onMessage(message, {}, resolve), true, "keeps the reply channel open")),
+    skipHours: (hours) => (sandbox.skippedMs += hours * 3_600_000),
     changeSync: (changes) => onStorageChanged(changes, "sync"),
     saveKey: async (key) => {
       local.OPENAI_API_KEY = key;
@@ -341,7 +343,7 @@ test("checking for retries while a title is being saved does not queue it again"
 });
 
 const CAST = {
-  key_characters: ["Jon Snow", "Will Byers", "Tom Wambsgans", "Aunt May", "Max Mayfield", "Jim Hopper"],
+  key_characters: ["Jon Snow", "Will Byers", "Tom Wambsgans", "Aunt May", "Max Mayfield", "Jim Hopper", "Fred Weasley"],
   character_deaths: ["Somebody Else dies."],
   tmdb_character_names: ["Security Guard"],
   tmdb_actor_names: ["Kit Harington"],
@@ -365,6 +367,12 @@ test("short names and nicknames bring a post to the AI", async () => {
     "that scene where Gus fixes his tie",
     "The Hound went over the wall with him",
     "Best Episode Ever And Jon Knew Nothing About It",
+    "JON STABBING HER MID KISS WAS CRAZY",
+    "THE HOUND SURVIVED THE FALL",
+    "Wait what happened to Jon\nDoes he really come back?",
+    "Jon DIED in that episode",
+    "OMG WTF LOL Jon DIED",
+    "when the Hound fights his brother at the end",
   ])
     assert.equal(await goesToAi(text), true, text);
 });
@@ -377,6 +385,7 @@ test("short names that are words or other people do not", async () => {
     "we moved the jon boat and the max load is fine",
     "The hound next door barks all night long",
     "Jonathan and Tomas went to the market today",
+    "the TOM protocol is what we use at work",
   ])
     assert.equal(await goesToAi(text), false, text);
 });
@@ -384,7 +393,7 @@ test("short names that are words or other people do not", async () => {
 test("ordinary words count as a name only when capitalised", async () => {
   for (const text of ["this will take a while to finish", "the security team said it was fine", "the state of this city is something"])
     assert.equal(await goesToAi(text), false, text);
-  for (const text of ["they found Will in the other place", "hopper was in that prison all along", "WILL IS IN THE WALLS"])
+  for (const text of ["they found Will in the other place", "hopper was in that prison all along", "i still cry every time fred dies", "WILL IS IN THE WALLS"])
     assert.equal(await goesToAi(text), true, text);
 });
 
@@ -431,6 +440,101 @@ test("failed nicknames do not count as a failed title and are not asked for agai
   const added = loadBackground({ openAi: async () => openAiReply(GOOD_GRAPH), nicknames: async () => httpError(400) });
   assert.equal((await added.handleShowAdded("Show")).incomplete, false);
   assert.ok(!("nicknames" in added.local.showContexts.Show));
+});
+
+test("a new title whose nicknames failed does not ask twice in a row", async () => {
+  let asked = 0;
+  const bg = loadBackground({
+    sync: { protectedShows: ["Show"] },
+    openAi: async () => openAiReply(GOOD_GRAPH),
+    nicknames: async () => ((asked += 1), httpError(400)),
+  });
+  await bg.sendMessage({ type: "SHOW_ADDED", showName: "Show" });
+  await wait(50);
+  assert.equal(asked, 1);
+});
+
+test("nicknames for a replaced title are not saved on the new one", async () => {
+  let asked = 0;
+  const { bg } = loadWithRetry({
+    retry: null,
+    contexts: { Show: GOOD_GRAPH },
+    openAi: async () => openAiReply(GOOD_GRAPH),
+    nicknames: async () => {
+      asked += 1;
+      if (asked > 1) return { Aang: ["Twinkletoes"] };
+      await wait(40);
+      return { "Ned Stark": ["Neddy"] };
+    },
+  });
+  await wait(20);
+  bg.local.showContexts.Show = { key_characters: ["Aang"], character_deaths: [] };
+  await wait(80);
+  assert.deepEqual([...bg.local.showContexts.Show.nicknames], ["Twinkletoes"]);
+});
+
+test("a title paused while another gets its nicknames is not asked about", async () => {
+  const asked = [];
+  const bg = loadBackground({
+    local: { showContexts: { A: GOOD_GRAPH, B: GOOD_GRAPH } },
+    sync: { protectedShows: ["A", "B"], activeProtectedShows: {} },
+    openAi: async () => openAiReply(GOOD_GRAPH),
+    nicknames: async (body) => {
+      asked.push(body.messages[1].content.split("\n")[0]);
+      await wait(30);
+      return { "Ned Stark": ["Neddy"] };
+    },
+  });
+  await wait(15);
+  bg.sync.activeProtectedShows = { B: false };
+  await wait(80);
+  assert.deepEqual(asked, ["Title: A"]);
+});
+
+test("a new key asks for failed nicknames again", async () => {
+  let asked = 0;
+  const { bg } = loadWithRetry({
+    retry: null,
+    contexts: { Show: GOOD_GRAPH },
+    openAi: async () => openAiReply(GOOD_GRAPH),
+    nicknames: async () => ((asked += 1) === 1 ? httpError(401) : { "Ned Stark": ["Neddy"] }),
+  });
+  await wait(50);
+  await bg.saveKey("new");
+  await wait(50);
+  assert.deepEqual([...(bg.local.showContexts.Show.nicknames || [])], ["Neddy"]);
+});
+
+test("a title added while nicknames are fetched is not forgotten", async () => {
+  const { bg, requests } = loadWithRetry({
+    retry: null,
+    contexts: { Show: GOOD_GRAPH },
+    openAi: async () => openAiReply(GOOD_GRAPH),
+    nicknames: async () => (await wait(40), { "Ned Stark": ["Neddy"] }),
+  });
+  await wait(20);
+  bg.sync.protectedShows = ["Show", "Late"];
+  bg.local.storyRetries = { Late: { attempts: 0, nextAt: 1 } };
+  bg.changeSync({ protectedShows: {} });
+  await wait(150);
+  assert.equal(requests.length, 1);
+  assert.ok(bg.local.showContexts.Late);
+});
+
+test("failed nicknames are asked for again once the wait is over", async () => {
+  let asked = 0;
+  const { bg } = loadWithRetry({
+    retry: null,
+    contexts: { Show: GOOD_GRAPH },
+    openAi: async () => notSpoiler(),
+    nicknames: async () => ((asked += 1) === 1 ? httpError(400) : { "Ned Stark": ["Neddy"] }),
+  });
+  await wait(50);
+  assert.equal(asked, 1);
+  bg.skipHours(7);
+  await bg.sendMessage({ type: "SEMANTIC_CHECK", textToAnalyze: "a post about nothing much at all" });
+  await wait(50);
+  assert.equal(asked, 2);
 });
 
 test("a failed add is remembered for a retry", async () => {

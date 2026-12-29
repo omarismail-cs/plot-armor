@@ -981,33 +981,40 @@ function setReportButtonState(button, label, ...states) {
   button.classList.add(...states);
 }
 
-/** Report buttons, with what a click on them does and when they were made. */
+/** Report buttons, with their post, what a click on them does and when they were made. */
 const reportButtons = new Map();
 /** Reddit can take 5 seconds to make room for a button. One that is off the page after this is gone. */
 const REPORT_BUTTON_PLACEMENT_MS = 6000;
 let isWatchingCoveredButtons = false;
+
+function forgetRemovedReportButtons() {
+  for (const [button, { createdAt }] of reportButtons) {
+    if (!button.isConnected && Date.now() - createdAt > REPORT_BUTTON_PLACEMENT_MS) reportButtons.delete(button);
+  }
+}
 
 /**
  * The report button under the pointer when a link as big as the post lies on top of it,
  * so the button itself gets no hover and no click.
  */
 function findCoveredReportButton(event) {
-  const link = event.target instanceof Element ? event.target.closest("a") : null;
-  for (const [button, { createdAt }] of reportButtons) {
-    if (!button.isConnected) {
-      if (Date.now() - createdAt > REPORT_BUTTON_PLACEMENT_MS) reportButtons.delete(button);
-      continue;
-    }
-    if (!link || event.composedPath().includes(button)) continue;
+  if (observersStopped) return null;
+  const path = event.composedPath();
+  const link = path.find((node) => node instanceof Element && node.matches("a"));
+  if (!link) return null;
+  for (const [button, { container }] of reportButtons) {
+    // A link of another post, or of a popup on top of the page, keeps its clicks.
+    const post = container.closest("shreddit-post, shreddit-comment, article") || container;
+    if (!button.isConnected || path.includes(button) || !path.includes(post)) continue;
     const covers = (outer, x, y) => x >= outer.left && x <= outer.right && y >= outer.top && y <= outer.bottom;
     const rect = button.getBoundingClientRect();
     const cover = link.getBoundingClientRect();
     if (
+      rect.width > 0 &&
       covers(rect, event.clientX, event.clientY) &&
       covers(cover, rect.left, rect.top) &&
       covers(cover, rect.right, rect.bottom) &&
-      cover.height >= rect.height * 2 &&
-      !button.classList.contains("reporting")
+      cover.height >= rect.height * 2
     )
       return button;
   }
@@ -1033,22 +1040,30 @@ function watchCoveredReportButtons() {
       if (!button) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      reportButtons.get(button).handler();
+      reportButtons.get(button).onClick();
     },
     { capture: true }
   );
+  // The page can move away from a pointer that stays still or leaves.
+  const unpoint = () => reportButtons.forEach((_, button) => button.classList.remove("is-pointed"));
+  document.addEventListener("scroll", unpoint, { passive: true, capture: true });
+  document.documentElement.addEventListener("pointerleave", unpoint, { passive: true });
 }
 
 /** Runs before the site's own click handling, which would open the post. */
-function onReportButtonClick(button, handler) {
-  reportButtons.set(button, { handler, createdAt: Date.now() });
+function onReportButtonClick(container, button, handler) {
+  const onClick = () => {
+    if (!button.classList.contains("reporting")) handler();
+  };
+  forgetRemovedReportButtons();
+  reportButtons.set(button, { container, onClick, createdAt: Date.now() });
   watchCoveredReportButtons();
   button.addEventListener(
     "click",
     (event) => {
       event.preventDefault();
       event.stopImmediatePropagation();
-      handler();
+      onClick();
     },
     { capture: true }
   );
@@ -1082,8 +1097,12 @@ function showNotSpoilerButton(container, meta) {
     dismissReportButton(button, holdMs);
   };
   const showSendFailure = () => finish("Couldn't send", 1800, "reported", "reported-error");
+  let isClicked = false;
 
-  onReportButtonClick(button, () => {
+  onReportButtonClick(container, button, () => {
+    // It stays on the page for a moment after the report is sent.
+    if (isClicked) return;
+    isClicked = true;
     clearTimeout(autoRemoveTimer);
     setReportButtonState(button, "Sending…", "reporting");
     void sendExtensionMessage({
@@ -1135,7 +1154,7 @@ function showMissedSpoilerButton(container) {
   };
   render();
 
-  onReportButtonClick(button, () => {
+  onReportButtonClick(container, button, () => {
     const reported = missedReportIds.get(container);
     const isUndo = reported?.text === text;
     if (isUndo && !canUndo(reported)) {
@@ -2055,6 +2074,7 @@ function shutdownObservers() {
   observersStopped = true;
   clearTimeout(recheckTimer);
   clearMissedSpoilerButton();
+  reportButtons.clear();
   mutationObserver.disconnect();
   intersectionObserver.disconnect();
   pendingEvaluationQueue.length = 0;

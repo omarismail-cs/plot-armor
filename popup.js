@@ -101,6 +101,27 @@ function loadSyncState() {
   });
 }
 
+let lastListTask = Promise.resolve();
+
+/** Runs changes to the list one at a time, so two quick clicks cannot undo each other. */
+function inOrder(task) {
+  const result = lastListTask.then(task);
+  lastListTask = result.catch(() => {});
+  return result;
+}
+
+const readShows = () => inOrder(loadSyncState);
+
+/** `change` gets the saved titles, and returns the new list if it differs. */
+function changeShows(change) {
+  return inOrder(async () => {
+    const shows = await loadSyncState();
+    const updatedShows = change(shows) || shows;
+    await saveSyncState(updatedShows);
+    return updatedShows;
+  });
+}
+
 function loadThumbnails() {
   return new Promise((resolve) => {
     chrome.storage.local.get([SHOW_THUMBNAILS_KEY], (result) => {
@@ -338,12 +359,12 @@ chrome.storage.local.get(["protectionIssue"], (result) => {
 chrome.storage.onChanged.addListener(async (changes, areaName) => {
   if (areaName !== "local" || !changes[STORY_RETRIES_KEY]) return;
   storyRetries = changes[STORY_RETRIES_KEY].newValue || {};
-  renderShows(await loadSyncState());
+  renderShows(await readShows());
 });
 
 chrome.storage.local.get([STORY_RETRIES_KEY], async (result) => {
   storyRetries = result[STORY_RETRIES_KEY] || {};
-  if (Object.keys(storyRetries).length) renderShows(await loadSyncState());
+  if (Object.keys(storyRetries).length) renderShows(await readShows());
 });
 
 function requestKeywordRefresh(show, isRefresh = false, tmdbSelection = null) {
@@ -389,25 +410,21 @@ async function addShow(tmdbSel) {
   inputEl.value = "";
   cancelSearch();
 
-  const shows = await loadSyncState();
-  const exists = shows.some((item) => item.toLowerCase() === show.toLowerCase());
-
-  showTmdbIds[show] = { id: tmdbSel.id, mediaType: tmdbSel.mediaType };
-  if (exists) {
-    await saveSyncState(shows);
-  } else {
-    const updatedShows = [...shows, show];
+  let exists = false;
+  await changeShows((shows) => {
+    exists = shows.some((item) => item.toLowerCase() === show.toLowerCase());
+    showTmdbIds[show] = { id: tmdbSel.id, mediaType: tmdbSel.mediaType };
+    if (exists) return shows;
     activeShowMap[show] = true;
-    if (tmdbSel?.posterPath) {
-      showThumbnails[show] = tmdbSel.posterPath;
-      await saveThumbnails();
-    }
-    await saveSyncState(updatedShows);
+    return [...shows, show];
+  });
+  if (!exists && tmdbSel.posterPath) {
+    showThumbnails[show] = tmdbSel.posterPath;
+    await saveThumbnails();
   }
 
-  const currentShows = await loadSyncState();
   pendingKeywordSync.add(show);
-  renderShows(currentShows);
+  renderShows(await readShows());
 
   try {
     await requestKeywordRefresh(show, exists, tmdbSel);
@@ -415,7 +432,7 @@ async function addShow(tmdbSel) {
     console.error("[Plot Armor popup] Story graph failed", err);
   } finally {
     pendingKeywordSync.delete(show);
-    renderShows(await loadSyncState());
+    renderShows(await readShows());
   }
 }
 
@@ -446,9 +463,9 @@ listEl.addEventListener("change", async (event) => {
   const showToToggle = input.dataset.show;
   if (!showToToggle) return;
   const active = input.checked;
-  const shows = await loadSyncState();
-  activeShowMap[showToToggle] = active;
-  await saveSyncState(shows);
+  const shows = await changeShows(() => {
+    activeShowMap[showToToggle] = active;
+  });
   applyShieldState(showToToggle, active, { animate: true });
   updateListHead(shows);
 });
@@ -460,17 +477,16 @@ listEl.addEventListener("click", async (event) => {
   const showToRemove = removeBtn.dataset.show;
   if (!showToRemove) return;
 
-  const shows = await loadSyncState();
-  const updatedShows = shows.filter((showName) => showName !== showToRemove);
-  delete activeShowMap[showToRemove];
-  delete showTmdbIds[showToRemove];
+  const updatedShows = await changeShows((shows) => {
+    delete activeShowMap[showToRemove];
+    delete showTmdbIds[showToRemove];
+    return shows.filter((showName) => showName !== showToRemove);
+  });
 
   if (showThumbnails[showToRemove]) {
     delete showThumbnails[showToRemove];
     await saveThumbnails();
   }
-
-  await saveSyncState(updatedShows);
   renderShows(updatedShows);
   requestShowRemoval(showToRemove);
 });
@@ -571,11 +587,11 @@ document.addEventListener("click", (event) => {
 });
 
 async function setAllShields(active) {
-  const shows = await loadSyncState();
-  shows.forEach((show) => {
-    activeShowMap[show] = active;
+  const shows = await changeShows((saved) => {
+    saved.forEach((show) => {
+      activeShowMap[show] = active;
+    });
   });
-  await saveSyncState(shows);
   const allApplied = shows.every((show) => applyShieldState(show, active, { animate: true }));
   if (allApplied) updateListHead(shows);
   else renderShows(shows);
@@ -584,6 +600,6 @@ async function setAllShields(active) {
 enableAllBtn.addEventListener("click", () => setAllShields(true));
 pauseAllBtn.addEventListener("click", () => setAllShields(false));
 
-Promise.all([loadSyncState(), loadThumbnails()]).then(([shows]) => {
+Promise.all([readShows(), loadThumbnails()]).then(([shows]) => {
   renderShows(shows);
 });

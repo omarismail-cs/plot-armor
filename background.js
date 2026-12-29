@@ -450,7 +450,7 @@ const ORDINARY_NAME_WORDS = new Set(
     "dream drink driver driving drug dude during dying early earth eating edge editor editorial education emergency " +
     "employee engineer engineering escape estate ethical even evil execution executive expert extra extract eyes face " +
     "factory fair faith falls family fancy fantasy farm farmer farmers farming father feed field fields fight " +
-    "fighting film final finance fine fire first fish five flight flip floor food foot force foreign former four fred " +
+    "fighting film final finance fine fire first fish five flight flip floor food foot force foreign former four " +
     "free freedom fresh friend friendly from front fuel full fund funny future gains gambling game garage garden gate " +
     "gear general getting ghost giant glass going gold golf good government grade grandmother grant great greed green " +
     "grey grocery gross group guide guns hack haha hand hands handy hang happy hardware head headed hearing heart " +
@@ -1634,7 +1634,10 @@ async function handleShowAdded(showName, tmdbSelection = null, isCurrent = () =>
   }
   if (hasStoryGraph(context) && !incomplete) {
     // Without them the title still works. They are asked for again later.
-    context.nicknames = await learnNicknames(showName, context).catch(() => undefined);
+    const nicknamesKeyVersion = keyVersion;
+    context.nicknames = await learnNicknames(showName, context).catch(async () => {
+      if (nicknamesKeyVersion === keyVersion) await postponeNicknames();
+    });
   }
   await updateShowContexts((showContexts) => {
     if (showRemovals.get(showName) !== removalsAtStart || !isCurrent()) return false;
@@ -1768,23 +1771,46 @@ async function findStoryToRetry() {
   };
 }
 
-/** Titles added before nicknames existed, or whose request failed, get them here. */
+const postponeNicknames = () =>
+  chrome.storage.local.set({ [NICKNAMES_RETRY_AT_KEY]: Date.now() + NICKNAMES_RETRY_DELAY_MS });
+
+/**
+ * Titles added before nicknames existed, or whose request failed, get them here, one title per call.
+ * Returns when to call again: 0 for at once, Infinity when no title needs it.
+ */
 async function addMissingNicknames() {
   const sync = await chrome.storage.sync.get(["protectedShows", "activeProtectedShows"]);
   const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY, NICKNAMES_RETRY_AT_KEY]);
-  if (local[NICKNAMES_RETRY_AT_KEY] > Date.now()) return;
-  for (const showName of sync.protectedShows || []) {
-    const context = local[SHOW_CONTEXTS_KEY]?.[showName];
-    const isPaused = sync.activeProtectedShows?.[showName] === false;
-    if (isPaused || !hasStoryGraph(context) || context.nicknames || storyBuilds.has(showName)) continue;
+  const contexts = local[SHOW_CONTEXTS_KEY] || {};
+  const showName = (sync.protectedShows || []).find(
+    (show) =>
+      sync.activeProtectedShows?.[show] !== false &&
+      hasStoryGraph(contexts[show]) &&
+      !contexts[show].nicknames &&
+      !storyBuilds.has(show)
+  );
+  if (!showName) return Infinity;
+  if (local[NICKNAMES_RETRY_AT_KEY] > Date.now()) return local[NICKNAMES_RETRY_AT_KEY];
+
+  const characters = (context) => JSON.stringify([context?.key_characters, context?.tmdb_character_names]);
+  acquireServiceWorkerKeepAlive();
+  try {
     // Saved first, so a request that is cut off waits too.
-    await chrome.storage.local.set({ [NICKNAMES_RETRY_AT_KEY]: Date.now() + NICKNAMES_RETRY_DELAY_MS });
-    const nicknames = await learnNicknames(showName, context);
-    await updateShowContexts((contexts) => {
-      if (!contexts[showName] || contexts[showName].nicknames) return false;
-      contexts[showName].nicknames = nicknames;
+    await postponeNicknames();
+    const nicknames = await learnNicknames(showName, contexts[showName]);
+    await updateShowContexts((latest) => {
+      // The title may have been removed or replaced by another with the same name.
+      if (latest[showName]?.nicknames || characters(latest[showName]) !== characters(contexts[showName])) return false;
+      latest[showName].nicknames = nicknames;
     });
     await chrome.storage.local.set({ [NICKNAMES_RETRY_AT_KEY]: 0 });
+    return 0;
+  } catch (error) {
+    console.warn(`${LOG_PREFIX} could not get nicknames`, normalizeUnknownError(error));
+    // Read again: a new key resets it.
+    return (await chrome.storage.local.get([NICKNAMES_RETRY_AT_KEY]))[NICKNAMES_RETRY_AT_KEY] || 0;
+  } finally {
+    releaseServiceWorkerKeepAlive();
   }
 }
 
@@ -1794,16 +1820,15 @@ async function retryMissingStories() {
   isRetryingStories = true;
   try {
     let next;
+    let nicknamesAt;
     do {
       nextStoryCheckAt = Infinity;
       next = await findStoryToRetry();
       if (next.showName) await buildStory(next.showName, next.tmdbSelection, true);
+      else nicknamesAt = await addMissingNicknames();
       // 0 means something changed meanwhile, which needs another look.
-    } while (next.showName || nextStoryCheckAt === 0);
-    nextStoryCheckAt = next.nextAt;
-    await addMissingNicknames().catch((error) =>
-      console.warn(`${LOG_PREFIX} could not get nicknames`, normalizeUnknownError(error))
-    );
+    } while (next.showName || nicknamesAt === 0 || nextStoryCheckAt === 0);
+    nextStoryCheckAt = Math.min(next.nextAt, nicknamesAt);
   } catch (error) {
     nextStoryCheckAt = Date.now() + MINUTE_MS;
     console.warn(`${LOG_PREFIX} could not retry story graphs`, normalizeUnknownError(error));
@@ -2026,13 +2051,19 @@ function mentionsShortName(text, showContext) {
   // In "Every Word Capitalised" text a capital after the name says nothing.
   const allWords = text.match(/\p{L}[\p{L}'’-]*/gu) || [];
   const isTitleCase = allWords.filter((word) => /^\p{Lu}/u.test(word)).length > allWords.length * 0.6;
+  const isShouting = allWords.filter((word) => word === word.toUpperCase()).length > allWords.length * 0.6;
 
   return [...new Set(candidates)].some((name) => {
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const mentions = text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_-])${escaped}(?![\\p{L}\\p{N}_-])(?:\\s+(\\p{Lu}[\\p{L}'’-]+))?`, "gu"));
+    const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/^The /, "[Tt]he ");
+    const written = isShouting ? `(?:${escape(name)}|${escape(name.toUpperCase())})` : escape(name);
+    // The next word on the same line, which may be a surname.
+    const mentions = text.matchAll(
+      new RegExp(`(?<![\\p{L}\\p{N}_-])${written}(?![\\p{L}\\p{N}_-])(?:[^\\S\\r\\n]+(\\p{Lu}[\\p{L}'’-]+))?`, "gu")
+    );
     return [...mentions].some((mention) => {
       if (/\b(?:HBO|Pro)\s+$/.test(text.slice(0, mention.index))) return false;
-      // "Tom Brady" is somebody else.
+      // "Tom Brady" is somebody else, "Tom DIED" is not.
+      if (mention[1] && mention[1] === mention[1].toUpperCase()) return true;
       const next = (mention[1] || "").replace(/['’]s$/, "").toLowerCase();
       return !next || isTitleCase || known.has(next) || NOT_SHORT_NAMES.has(next);
     });
@@ -2784,10 +2815,12 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     const shows = Object.keys(retries);
     shows.forEach((show) => (retries[show] = { attempts: 0, nextAt: Date.now() }));
     return shows.length > 0;
-  }).then(() => {
-    nextStoryCheckAt = 0;
-    return retryMissingStories();
-  });
+  })
+    .then(() => chrome.storage.local.set({ [NICKNAMES_RETRY_AT_KEY]: 0 }))
+    .then(() => {
+      nextStoryCheckAt = 0;
+      return retryMissingStories();
+    });
 });
 void retryMissingStories();
 
