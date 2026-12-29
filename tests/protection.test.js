@@ -883,7 +883,8 @@ test("two titles are asked about at a time, the one with the most matching words
 test("the first title that is spoiled hides the post without waiting for the other", async () => {
   let calls = 0;
   let answerOther;
-  const other = new Promise((resolve) => (answerOther = resolve));
+  const holdOther = () => new Promise((resolve) => (answerOther = resolve));
+  let other = holdOther();
   const bg = loadBackground({
     openAi: async (body) => {
       calls += 1;
@@ -901,6 +902,41 @@ test("the first title that is spoiled hides the post without waiting for the oth
   assert.equal((await checkTitles(bg)).source, "cache-hit");
   assert.equal(calls, 2);
   assert.ok(!bg.local.judgeFailures);
+  // Nor does it make the next post wait for one title at a time, as after a failed check.
+  other = holdOther();
+  const next = bg.handleSemanticCheck(`${TITLES.join(", ")} again tonight.`, "", "", "P", "", TITLES);
+  await Promise.race([next, wait(100)]);
+  const askedAtOnce = calls - 2;
+  answerOther();
+  await next;
+  assert.equal(askedAtOnce, 2);
+});
+
+test("of two failures at once, the more serious one is reported, whichever comes last", async () => {
+  const noCredit = httpError(429, "insufficient_quota");
+  for (const [first, last, issue, warning] of [
+    [noCredit, httpError(400), "no-credit", "no-credit"],
+    [httpError(400), noCredit, "no-credit", "no-credit"],
+    [httpError(401), httpError(500), "bad-key", "bad-key"],
+    [httpError(500), httpError(400), "unreachable", ""],
+  ]) {
+    const bg = loadBackground({
+      openAi: async (body) => {
+        const title = titleAsked(body);
+        // One title is judged first, so a refusal alone would not count against the AI.
+        if (title === "Severance") return notSpoiler();
+        // Longer than the second try after a 500.
+        await wait(title === "Succession" ? 5 : 1200);
+        return title === "Succession" ? first : last;
+      },
+    });
+    const verdict = await checkTitles(bg);
+    await wait(20);
+    assert.equal(verdict.checkFailed, true);
+    assert.equal(verdict.issue, issue);
+    assert.equal(bg.local.protectionIssue || "", warning);
+    assert.equal(bg.local.judgeFailures > 0, true);
+  }
 });
 
 test("one post does not keep calling an AI that cannot answer", async () => {

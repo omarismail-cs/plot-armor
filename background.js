@@ -2503,6 +2503,13 @@ function pickBestEvaluationText(text, matchedShows, showContexts) {
   return bestSnippet;
 }
 
+/** An issue only the user can fix, then an AI out of reach, then one refused post. */
+function judgeErrorRank(error) {
+  if (!error) return 0;
+  if (error.issue === "rejected") return 1;
+  return FREE_STORY_FAILURES.includes(error.issue) ? 3 : 2;
+}
+
 async function handleSemanticCheck(
   textToAnalyze,
   pageUrl = "",
@@ -2751,7 +2758,8 @@ async function handleSemanticCheck(
         } catch (error) {
           if (spoiledShow) return;
           llmCalls -= 1;
-          judgeError = error;
+          // The other title may have failed at the same time. Keep the error that matters more.
+          if (judgeErrorRank(error) >= judgeErrorRank(judgeError)) judgeError = error;
           const normalizedError = normalizeUnknownError(error);
           const message = normalizedError.message || "Unknown error";
           // One log per distinct failure. A missing key otherwise prints once per post.
