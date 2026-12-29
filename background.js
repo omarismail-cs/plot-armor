@@ -1152,7 +1152,7 @@ async function searchTmdbTitles(query) {
   const url = `https://api.themoviedb.org/3/search/multi?query=${encodeURIComponent(
     searchQuery
   )}&include_adult=false&language=en-US&page=1`;
-  const response = await fetchWithTimeout(url, {
+  const response = await fetchWithRetry(url, {
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: "application/json",
@@ -1654,7 +1654,7 @@ function hasStoryGraph(showContext) {
 /** Everything a story graph is made from. No AI, so it costs nothing. */
 async function fetchStorySources(showName, tmdbSelection) {
   const tmdbContext = await resolveTmdbContext(showName, tmdbSelection).catch((error) => {
-    console.warn(`${LOG_PREFIX} TMDB context fetch failed`, { showName, error });
+    console.warn(`${LOG_PREFIX} TMDB context fetch failed for ${showName}:`, error);
     return null;
   });
   const allSeasons = tmdbContext?.mainSeasonNumbers || [];
@@ -1662,7 +1662,7 @@ async function fetchStorySources(showName, tmdbSelection) {
   const seasons = allSeasons.length >= 2 ? allSeasons.slice(0, 5) : [null];
   let isWikipediaDown = false;
   const wikiTexts = await fetchWikipediaPlots(showName, seasons, tmdbContext || {}).catch((error) => {
-    console.warn(`${LOG_PREFIX} Wikipedia did not answer`, { showName, error });
+    console.warn(`${LOG_PREFIX} Wikipedia did not answer for ${showName}:`, error);
     isWikipediaDown = true;
     return seasons.map(() => null);
   });
@@ -1707,7 +1707,7 @@ async function handleShowAdded(showName, tmdbSelection = null, isCurrent = () =>
       const seasonContexts = await Promise.all(
         seasons.map((n, i) =>
           learnShowContext(showName, tmdbContext, n, wikiTexts[i]).catch((err) => {
-            console.warn(`${LOG_PREFIX} Season ${n} context failed`, { err });
+            console.warn(`${LOG_PREFIX} Season ${n} context failed:`, err);
             incomplete = true;
             if (!isAiIssue(aiError)) aiError = err;
             return createFallbackContext();
@@ -1719,7 +1719,7 @@ async function handleShowAdded(showName, tmdbSelection = null, isCurrent = () =>
       context = await learnShowContext(showName, tmdbContext, null, wikiTexts[0]);
     }
   } catch (error) {
-    console.error(`${LOG_PREFIX} Context fetch failed, using fallback`, { showName, error });
+    console.error(`${LOG_PREFIX} Context fetch failed for ${showName}, using fallback:`, error);
     context = createFallbackContext();
     incomplete = true;
     aiError = error;
@@ -1923,7 +1923,7 @@ async function addMissingNicknames() {
     await chrome.storage.local.set({ [NICKNAMES_RETRY_AT_KEY]: 0 });
     return 0;
   } catch (error) {
-    console.warn(`${LOG_PREFIX} could not get nicknames`, normalizeUnknownError(error));
+    console.warn(`${LOG_PREFIX} could not get nicknames`, normalizeUnknownError(error).message);
     // Read again: a new key resets it.
     return (await chrome.storage.local.get([NICKNAMES_RETRY_AT_KEY]))[NICKNAMES_RETRY_AT_KEY] || 0;
   } finally {
@@ -2026,7 +2026,7 @@ async function retryMissingStories() {
     nextStoryCheckAt = Math.min(next.nextAt, nicknamesAt, refreshAt);
   } catch (error) {
     nextStoryCheckAt = Date.now() + MINUTE_MS;
-    console.warn(`${LOG_PREFIX} could not retry story graphs`, normalizeUnknownError(error));
+    console.warn(`${LOG_PREFIX} could not retry story graphs`, normalizeUnknownError(error).message);
   } finally {
     isRetryingStories = false;
   }
@@ -3049,7 +3049,7 @@ function signalPages(changes) {
   if (!Object.keys(signals).length) return;
   signalsReady
     .then(() => chrome.storage.session.set(signals))
-    .catch((error) => console.warn(`${LOG_PREFIX} could not signal pages`, normalizeUnknownError(error)));
+    .catch((error) => console.warn(`${LOG_PREFIX} could not signal pages`, normalizeUnknownError(error).message));
 }
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
@@ -3140,7 +3140,7 @@ let sitesUpdate = Promise.resolve();
 function queueSitesSync() {
   sitesUpdate = sitesUpdate
     .then(syncSites)
-    .catch((error) => console.error(`${LOG_PREFIX} could not update sites`, normalizeUnknownError(error)));
+    .catch((error) => console.error(`${LOG_PREFIX} could not update sites`, normalizeUnknownError(error).message));
 }
 chrome.permissions.onAdded.addListener(queueSitesSync);
 chrome.permissions.onRemoved.addListener(queueSitesSync);
@@ -3185,7 +3185,7 @@ async function sendReport(report, { url, key }) {
     if (response.ok || response.status === 400 || response.status === 413) return true;
     console.warn(`${LOG_PREFIX} report not accepted: HTTP ${response.status}`);
   } catch (error) {
-    console.warn(`${LOG_PREFIX} report not sent`, normalizeUnknownError(error));
+    console.warn(`${LOG_PREFIX} report not sent`, normalizeUnknownError(error).message);
   }
   return false;
 }
@@ -3229,7 +3229,7 @@ function queueReportSending() {
   acquireServiceWorkerKeepAlive();
   reportSending = reportSending
     .then(sendWaitingReports)
-    .catch((error) => console.warn(`${LOG_PREFIX} could not send reports`, normalizeUnknownError(error)))
+    .catch((error) => console.warn(`${LOG_PREFIX} could not send reports`, normalizeUnknownError(error).message))
     .finally(releaseServiceWorkerKeepAlive);
 }
 // Also when this worker starts, to catch up on reports that were waiting.
@@ -3329,12 +3329,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     })
     .catch((error) => {
       const normalizedError = normalizeUnknownError(error);
-      console.error(`${LOG_PREFIX} ${type || "unknown"} failed`, {
-        message: normalizedError.message,
-        name: normalizedError.name,
-        stack: normalizedError.stack,
-        details: normalizedError.details,
-      });
+      // As text: Chrome's error list shows an object as "[object Object]".
+      console.error(`${LOG_PREFIX} ${type || "unknown"} failed: ${normalizedError.message}`);
       return { ok: false, error: normalizedError.message };
     })
     .then(sendResponse);
