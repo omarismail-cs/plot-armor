@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>plot armor settings</title>
+    <title>Plot Armor settings</title>
     <link
       href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,600,700&display=swap"
       rel="stylesheet"
@@ -43,7 +43,7 @@
         font: 500 15px/1.5 var(--font-sans);
       }
 
-      /* Old-screen look: a warm glow with scanlines over everything. */
+      /* Old-screen look: a warm glow with scanlines, behind the text so it stays sharp. */
       .crt {
         position: fixed;
         inset: 0;
@@ -58,8 +58,8 @@
       }
 
       .crt-lines {
-        z-index: 50;
-        background: repeating-linear-gradient(rgba(0, 0, 0, 0.17) 0 1px, transparent 1px 3px);
+        z-index: -1;
+        background: repeating-linear-gradient(rgba(0, 0, 0, 0.09) 0 1px, transparent 1px 3px);
       }
 
       .accent-stripe {
@@ -102,7 +102,6 @@
       h2 {
         margin: 0 0 4px;
         font-size: 17px;
-        text-transform: lowercase;
         letter-spacing: -0.01em;
       }
 
@@ -286,7 +285,7 @@
 
       .report-details {
         margin-top: 6px;
-        font: 400 12px/1.5 var(--font-mono);
+        font: 500 13px/1.4 var(--font-sans);
         color: var(--muted-foreground);
       }
 
@@ -348,7 +347,7 @@
     <main>
       <header>
         <img src="icons/logo-pa.png" alt="" />
-        <h1>plot armor settings</h1>
+        <h1>Plot Armor settings</h1>
       </header>
       <div class="accent-stripe" aria-hidden="true"></div>
 

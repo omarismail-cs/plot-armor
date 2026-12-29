@@ -295,6 +295,9 @@ function buildCandidateSelector() {
   return "article, [role='article']";
 }
 
+/** The stripes of a VHS label, as in the popup. */
+const TAPE_STRIPES = "linear-gradient(90deg, #ffc857 20%, #ff9e3d 0 40%, #ff7a4d 0 60%, #ff5e7e 0 80%, #d94f6c 0)";
+
 /**
  * The report buttons. Shared by the page and Reddit's shadow roots. Labels are drawn with
  * CSS from data-label, so they never become part of the post text that gets checked.
@@ -304,8 +307,12 @@ const REPORT_BUTTON_CSS = `
     all: initial;
     --pa-fg: #5c6670;
     --pa-strong: #14171a;
-    --pa-hover: rgba(20, 23, 26, 0.08);
     --pa-icon: #c9670f;
+    --pa-tape: #1c1714;
+    --pa-tape-edge: inset 0 0 0 1px rgba(255, 220, 180, 0.18);
+    /* Above the link that covers a whole Reddit post, like Reddit's own buttons. */
+    position: relative;
+    z-index: 2;
     display: inline-flex;
     align-items: center;
     flex: 0 0 auto;
@@ -315,22 +322,22 @@ const REPORT_BUTTON_CSS = `
     margin: 0 4px;
     padding: 0 8px;
     gap: 5px;
-    border-radius: 7px;
+    border-radius: 6px;
     color: var(--pa-fg);
-    font: 500 12px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
-    text-transform: lowercase;
+    font: 600 12px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
     white-space: nowrap;
     vertical-align: middle;
     cursor: pointer;
     pointer-events: auto;
     user-select: none;
+    --pa-open: 0.28s cubic-bezier(0.4, 0, 0.2, 1);
     animation: plot-armor-fade-in 0.15s ease;
-    transition: color 0.12s ease, background-color 0.12s ease, opacity 0.2s ease;
+    transition: color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease, transform 0.12s ease,
+      opacity 0.2s ease, padding var(--pa-open), gap var(--pa-open);
   }
   .plot-armor-report-btn[data-pa-theme="dark"] {
     --pa-fg: #9aa0a6;
     --pa-strong: #f1f1f1;
-    --pa-hover: rgba(255, 255, 255, 0.12);
     --pa-icon: #ff9e3d;
   }
   .plot-armor-report-btn svg {
@@ -340,16 +347,45 @@ const REPORT_BUTTON_CSS = `
     height: 15px;
     color: var(--pa-icon);
   }
+  /* A grid, because its column can slide open to the exact width of the words. */
+  .plot-armor-report-btn-text {
+    display: inline-grid;
+    grid-template-columns: 1fr;
+    transition: grid-template-columns var(--pa-open), opacity 0.18s ease;
+  }
   .plot-armor-report-btn-text::after {
     content: attr(data-label);
+    min-width: 0;
+    overflow: hidden;
+    line-height: 20px;
   }
-  .plot-armor-report-btn:hover,
-  .plot-armor-report-btn:focus-visible,
   .plot-armor-report-btn.reported {
     color: var(--pa-strong);
   }
-  .plot-armor-report-btn:hover {
-    background-color: var(--pa-hover);
+  /* Pointed at, it turns into a tape label and the stripes run in along the bottom. */
+  .plot-armor-report-btn::before,
+  .plot-armor-report-btn--tip .plot-armor-report-btn-text::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: ${TAPE_STRIPES} left bottom / 0 3px no-repeat;
+    pointer-events: none;
+    transition: background-size var(--pa-open);
+  }
+  .plot-armor-report-btn:is(:hover, .is-pointed, :focus-visible, .reporting) {
+    --pa-icon: #ffc857;
+    color: #f3e7d6;
+    background-color: var(--pa-tape);
+    box-shadow: var(--pa-tape-edge);
+  }
+  .plot-armor-report-btn:is(:hover, .is-pointed, :focus-visible, .reporting):not(.plot-armor-report-btn--tip)::before,
+  .plot-armor-report-btn--tip:is(:hover, .is-pointed, :focus-visible, .reporting, .reported) .plot-armor-report-btn-text::before {
+    background-size: 100% 3px;
+  }
+  .plot-armor-report-btn:active,
+  .plot-armor-report-btn.reporting {
+    transform: scale(0.95);
   }
   .plot-armor-report-btn:focus-visible {
     outline: 2px solid #f08c2e;
@@ -370,11 +406,13 @@ const REPORT_BUTTON_CSS = `
   }
 
   /* Only the icon until it is pointed at. */
-  .plot-armor-report-btn--icon:not(:hover, :focus-visible, .reported) {
+  .plot-armor-report-btn--icon:not(:hover, .is-pointed, :focus-visible, .reporting, .reported) {
     padding: 0 4px;
+    gap: 0;
   }
-  .plot-armor-report-btn--icon:not(:hover, :focus-visible, .reported) .plot-armor-report-btn-text {
-    display: none;
+  .plot-armor-report-btn--icon:not(:hover, .is-pointed, :focus-visible, .reporting, .reported) .plot-armor-report-btn-text {
+    grid-template-columns: 0fr;
+    opacity: 0;
   }
 
   /* Out of the layout, so showing it moves nothing. Grows to the left. */
@@ -383,17 +421,58 @@ const REPORT_BUTTON_CSS = `
     right: 0;
     margin: 0;
     z-index: 5;
+  }
+  .plot-armor-report-btn--float:not(:hover, .is-pointed, :focus-visible, .reporting) {
     background-color: var(--pa-bg);
   }
-  .plot-armor-report-btn--float:hover {
-    background: linear-gradient(var(--pa-hover), var(--pa-hover)), var(--pa-bg);
+
+  /* Always just the icon, with the words in a bubble above it. For rows without room, as on X. */
+  .plot-armor-report-btn--tip {
+    padding: 0 4px;
+    gap: 0;
+    max-width: none;
+  }
+  .plot-armor-report-btn--tip .plot-armor-report-btn-text {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 5px);
+    width: max-content;
+    padding: 3px 9px 5px;
+    border-radius: 6px;
+    color: #f3e7d6;
+    background: var(--pa-tape);
+    box-shadow: var(--pa-tape-edge);
+    pointer-events: none;
+    transition: opacity 0.18s ease, transform var(--pa-open);
+  }
+  .plot-armor-report-btn--tip:not(:hover, .is-pointed, :focus-visible, .reporting, .reported) .plot-armor-report-btn-text {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  /* "Undo" is in the bubble, so a click on the words has to count. */
+  .plot-armor-report-btn--tip.reported .plot-armor-report-btn-text {
+    pointer-events: auto;
+  }
+
+  /* The size of Reddit's own icons in a comment's row. */
+  .plot-armor-report-btn--comment {
+    height: 28px;
+    margin: 0;
+  }
+  .plot-armor-report-btn--comment svg {
+    width: 16px;
+    height: 16px;
   }
 
   @keyframes plot-armor-fade-in {
     from { opacity: 0; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .plot-armor-report-btn {
+    .plot-armor-report-btn,
+    .plot-armor-report-btn::before,
+    .plot-armor-report-btn-text,
+    .plot-armor-report-btn--tip .plot-armor-report-btn-text,
+    .plot-armor-report-btn--tip .plot-armor-report-btn-text::before {
       animation: none;
       transition: none;
     }
@@ -465,44 +544,37 @@ function injectStyles() {
     .${OVERLAY_CLASS} {
       all: initial;
       position: absolute;
-      top: min(50%, 180px);
-      left: 50%;
-      transform: translate(-50%, -50%);
+      /* Centred without a transform: that can land on half a pixel, which blurs the words. */
+      top: calc(min(50%, 180px) - 16px);
+      left: 0;
+      right: 0;
+      width: fit-content;
+      margin: 0 auto;
       z-index: 2147483647;
       box-sizing: border-box;
       display: inline-flex;
       align-items: center;
-      gap: 8px;
       height: 32px;
       max-width: calc(100% - 8px);
-      padding: 3px 12px 0;
       overflow: hidden;
-      border-radius: 8px;
-      background: rgba(16, 12, 10, 0.95);
-      box-shadow: inset 0 0 0 1px rgba(255, 220, 180, 0.16);
+      border-radius: 6px;
+      background: #1c1714;
+      box-shadow: 0 0 0 1px rgba(255, 220, 180, 0.18), 0 3px 10px rgba(0, 0, 0, 0.3);
       color: #f3e7d6;
-      font: 500 12px/1 ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
-      letter-spacing: -0.01em;
-      text-transform: lowercase;
+      font: 600 13px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
       white-space: nowrap;
       cursor: pointer;
       pointer-events: auto;
       user-select: none;
-      transition: background-color 0.12s ease;
     }
 
-    /* The tape stripe from the popup. */
+    /* Made to look like the label of a VHS tape: stripes, title, play key. */
     .${OVERLAY_CLASS}::before {
       content: "";
-      position: absolute;
-      inset: 0 0 auto;
-      height: 3px;
-      background: linear-gradient(90deg, #ffc857 20%, #ff9e3d 0 40%, #ff7a4d 0 60%, #ff5e7e 0 80%, #d94f6c 0);
-    }
-
-    .${OVERLAY_CLASS}:hover,
-    .${BLUR_CLASS}:hover > .${OVERLAY_CLASS} {
-      background: rgb(36, 28, 23);
+      flex: none;
+      align-self: stretch;
+      width: 20px;
+      background: ${TAPE_STRIPES};
     }
 
     .${OVERLAY_CLASS}:focus-visible {
@@ -510,16 +582,9 @@ function injectStyles() {
       outline-offset: 2px;
     }
 
-    .${OVERLAY_CLASS} svg {
-      display: block;
-      flex: none;
-      width: 14px;
-      height: 14px;
-      color: #ff9e3d;
-    }
-
     .plot-armor-overlay-text {
       min-width: 0;
+      padding: 0 12px;
       overflow: hidden;
       text-overflow: ellipsis;
       line-height: 1.4;
@@ -532,9 +597,36 @@ function injectStyles() {
 
     .plot-armor-overlay-cta {
       flex: none;
+      display: flex;
+      align-items: center;
+      align-self: stretch;
+      gap: 6px;
+      padding: 0 12px;
+      background: #f3e7d6;
+      color: #1c1714;
       line-height: 1.4;
-      font-weight: 600;
-      color: #ff9e3d;
+      transition: background-color 0.12s ease;
+    }
+
+    .plot-armor-overlay-cta::before {
+      content: "";
+      border: solid transparent;
+      border-width: 5px 0 5px 8px;
+      border-left-color: currentColor;
+    }
+
+    .${OVERLAY_CLASS}:hover .plot-armor-overlay-cta,
+    .${BLUR_CLASS}:hover > .${OVERLAY_CLASS} .plot-armor-overlay-cta {
+      background: #ffc857;
+    }
+
+    /* Video tiles can be as narrow as a phone's half screen: leave the room to the title. */
+    :is(${YOUTUBE_CARD_SELECTOR}) > .${OVERLAY_CLASS}::before {
+      width: 12px;
+    }
+
+    :is(${YOUTUBE_CARD_SELECTOR}) > .${OVERLAY_CLASS} > span {
+      padding: 0 8px;
     }
 
     ${REPORT_BUTTON_CSS}
@@ -731,6 +823,9 @@ function queryRedditDeep(container, selector) {
   return null;
 }
 
+/** Room the longest label needs beside a comment's icons. With less, it opens as a bubble above. */
+const REDDIT_COMMENT_LABEL_WIDTH = 170;
+
 function findRedditActionBar(container) {
   if (!(container instanceof Element) || !isRedditHost()) return null;
 
@@ -763,16 +858,43 @@ function findRedditShareHost(actionBar) {
   return null;
 }
 
+/**
+ * Puts the button at the end of a comment's own icons. Those sit in a row inside Reddit's
+ * element, so a button next to that element would drop to the line below.
+ */
+function placeInRedditCommentRow(row, reportBtn) {
+  reportBtn.slot = "overflow";
+  reportBtn.classList.add("plot-armor-report-btn--comment");
+  row.appendChild(reportBtn);
+  const rowRect = row.getBoundingClientRect();
+  const rect = reportBtn.getBoundingClientRect();
+  const isRightToLeft = getComputedStyle(row).direction === "rtl";
+  const room = isRightToLeft ? rect.right - rowRect.left : rowRect.right - rect.left;
+  if (room < REDDIT_COMMENT_LABEL_WIDTH) {
+    reportBtn.classList.remove("plot-armor-report-btn--icon");
+    reportBtn.classList.add("plot-armor-report-btn--tip");
+  }
+}
+
 function placeRedditReportButton(container, reportBtn) {
   if (reportBtn.isConnected) return true;
 
   const actionBar = findRedditActionBar(container);
   if (!(actionBar instanceof Element)) return false;
 
+  const commentRow = actionBar.querySelector("shreddit-comment-action-row");
+  // Still loading: its icons are not there yet, so try again in a moment.
+  if (commentRow && !commentRow.shadowRoot) return false;
+
   actionBar.querySelectorAll(".plot-armor-report-btn").forEach((btn) => btn.remove());
 
   const root = actionBar.getRootNode();
   if (root instanceof ShadowRoot) ensurePlotArmorStylesInRoot(root);
+
+  if (commentRow?.shadowRoot.querySelector('slot[name="overflow"]')) {
+    placeInRedditCommentRow(commentRow, reportBtn);
+    return true;
+  }
 
   const shareHost = findRedditShareHost(actionBar);
   if (shareHost instanceof Element) {
@@ -902,6 +1024,8 @@ function placeReportButton(container, button, { isQuiet = false } = {}) {
       floatReportButton(container, button);
       button.style.bottom = "4px";
     } else if (isQuiet) {
+      // Opening sideways would cover the like button.
+      button.classList.replace("plot-armor-report-btn--icon", "plot-armor-report-btn--tip");
       floatReportButton(actions.row, button);
       button.style.top = "50%";
       button.style.marginTop = "-12px";
@@ -912,7 +1036,7 @@ function placeReportButton(container, button, { isQuiet = false } = {}) {
     } else {
       button.style.margin = "-2px 4px";
       // On a phone-width window the words would push the counts into each other.
-      if (actions.row.clientWidth < 440) button.classList.add("plot-armor-report-btn--icon");
+      if (actions.row.clientWidth < 440) button.classList.add("plot-armor-report-btn--tip");
       actions.row.insertBefore(button, actions.firstIcon);
     }
     return;
@@ -970,14 +1094,90 @@ function setReportButtonState(button, label, ...states) {
   button.classList.add(...states);
 }
 
+/** Report buttons, with their post, what a click on them does and when they were made. */
+const reportButtons = new Map();
+/** Reddit can take 5 seconds to make room for a button. One that is off the page after this is gone. */
+const REPORT_BUTTON_PLACEMENT_MS = 6000;
+let isWatchingCoveredButtons = false;
+
+function forgetRemovedReportButtons() {
+  for (const [button, { createdAt }] of reportButtons) {
+    if (!button.isConnected && Date.now() - createdAt > REPORT_BUTTON_PLACEMENT_MS) reportButtons.delete(button);
+  }
+}
+
+/**
+ * The report button under the pointer when a link as big as the post lies on top of it,
+ * so the button itself gets no hover and no click.
+ */
+function findCoveredReportButton(event) {
+  if (observersStopped) return null;
+  const path = event.composedPath();
+  const link = path.find((node) => node instanceof Element && node.matches("a"));
+  if (!link) return null;
+  for (const [button, { container }] of reportButtons) {
+    // A link of another post, or of a popup on top of the page, keeps its clicks.
+    const post = container.closest("shreddit-post, shreddit-comment, article") || container;
+    if (!button.isConnected || path.includes(button) || !path.includes(post)) continue;
+    const covers = (outer, x, y) => x >= outer.left && x <= outer.right && y >= outer.top && y <= outer.bottom;
+    const rect = button.getBoundingClientRect();
+    const cover = link.getBoundingClientRect();
+    if (
+      rect.width > 0 &&
+      covers(rect, event.clientX, event.clientY) &&
+      // Only the height: a button that opens up while pointed at can stick out at the side.
+      rect.top >= cover.top &&
+      rect.bottom <= cover.bottom &&
+      cover.height >= rect.height * 2
+    )
+      return button;
+  }
+  return null;
+}
+
+function watchCoveredReportButtons() {
+  if (isWatchingCoveredButtons) return;
+  isWatchingCoveredButtons = true;
+  document.addEventListener(
+    "pointermove",
+    (event) => {
+      if (!reportButtons.size) return;
+      const pointed = findCoveredReportButton(event);
+      for (const button of reportButtons.keys()) button.classList.toggle("is-pointed", button === pointed);
+    },
+    { passive: true, capture: true }
+  );
+  document.addEventListener(
+    "click",
+    (event) => {
+      const button = event.button === 0 && reportButtons.size ? findCoveredReportButton(event) : null;
+      if (!button) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      reportButtons.get(button).onClick();
+    },
+    { capture: true }
+  );
+  // The page can move away from a pointer that stays still or leaves.
+  const unpoint = () => reportButtons.forEach((_, button) => button.classList.remove("is-pointed"));
+  document.addEventListener("scroll", unpoint, { passive: true, capture: true });
+  document.documentElement.addEventListener("pointerleave", unpoint, { passive: true });
+}
+
 /** Runs before the site's own click handling, which would open the post. */
-function onReportButtonClick(button, handler) {
+function onReportButtonClick(container, button, handler) {
+  const onClick = () => {
+    if (!button.classList.contains("reporting")) handler();
+  };
+  forgetRemovedReportButtons();
+  reportButtons.set(button, { container, onClick, createdAt: Date.now() });
+  watchCoveredReportButtons();
   button.addEventListener(
     "click",
     (event) => {
       event.preventDefault();
       event.stopImmediatePropagation();
-      handler();
+      onClick();
     },
     { capture: true }
   );
@@ -997,14 +1197,26 @@ function showNotSpoilerButton(container, meta) {
   const revealKey = getRevealKey(container);
   if (revealKey) button.dataset.paRevealKey = revealKey;
 
-  const autoRemoveTimer = setTimeout(() => button.remove(), 10000);
+  let autoRemoveTimer;
+  const removeLater = (delay) => {
+    autoRemoveTimer = setTimeout(() => {
+      // Not from under the pointer.
+      if (reportButtons.has(button) && button.matches(":hover, .is-pointed, :focus-visible")) removeLater(2000);
+      else button.remove();
+    }, delay);
+  };
+  removeLater(10000);
   const finish = (label, holdMs, ...states) => {
     setReportButtonState(button, label, ...states);
     dismissReportButton(button, holdMs);
   };
   const showSendFailure = () => finish("Couldn't send", 1800, "reported", "reported-error");
+  let isClicked = false;
 
-  onReportButtonClick(button, () => {
+  onReportButtonClick(container, button, () => {
+    // It stays on the page for a moment after the report is sent.
+    if (isClicked) return;
+    isClicked = true;
     clearTimeout(autoRemoveTimer);
     setReportButtonState(button, "Sending…", "reporting");
     void sendExtensionMessage({
@@ -1014,7 +1226,7 @@ function showNotSpoilerButton(container, meta) {
       url: location.href,
     })
       .then((response) => {
-        if (response?.ok) finish("Saved", 1200, "reported");
+        if (response?.ok) finish("Thanks, saved", 2500, "reported");
         else showSendFailure();
       })
       .catch(showSendFailure);
@@ -1056,7 +1268,7 @@ function showMissedSpoilerButton(container) {
   };
   render();
 
-  onReportButtonClick(button, () => {
+  onReportButtonClick(container, button, () => {
     const reported = missedReportIds.get(container);
     const isUndo = reported?.text === text;
     if (isUndo && !canUndo(reported)) {
@@ -1457,7 +1669,7 @@ function blurContainer(container, meta = {}) {
   ctaEl.className = "plot-armor-overlay-cta";
   ctaEl.dataset.label = "Show";
 
-  overlay.append(buildShieldIcon(), textEl, ctaEl);
+  overlay.append(textEl, ctaEl);
   // Store meta on the element so revealContainer can attach the report button after reveal.
   logical.dataset.paShow = meta.matchedShow || "";
   logical.dataset.paReason = meta.reason || "";
@@ -1976,6 +2188,7 @@ function shutdownObservers() {
   observersStopped = true;
   clearTimeout(recheckTimer);
   clearMissedSpoilerButton();
+  reportButtons.clear();
   mutationObserver.disconnect();
   intersectionObserver.disconnect();
   pendingEvaluationQueue.length = 0;

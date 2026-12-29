@@ -25,6 +25,8 @@ Current detector: `DETECTOR_VERSION` in `background.js` (cache keys include this
 ### Tier 1 — local / story graph
 
 - Fast entity and story-graph matching.
+- **Name words** that are also ordinary words (`ORDINARY_NAME_WORDS`: "will", "security") count only when capitalised, otherwise *Stranger Things* sends every "will" to the LLM.
+- **Three-letter names and nicknames** (`mentionsShortName`: "Jon", "Gus") must be capitalised and not followed by another surname ("Tom Brady"). They only send the text to the LLM and are never evidence for a hard-block. Nicknames come from one extra AI call per title (`learnNicknames`); titles added earlier get theirs in the background.
 - Character and actor names also match word by word. **Titles match as whole phrases** (`matchTitle`), so "last" is not a hit for *The Last of Us*; short forms (`Last of Us`, `Daredevil`, a part before a colon, a long subtitle, no sequel number) count too, but only send the text to the LLM: they are never evidence for a hard-block.
 - Scan uses **main text + optional preceding context** so pronoun-only lines can inherit names from the line before.
 - Hard-allow rules must match the **main text**. The preceding text can only veto them, so a neighbouring comment cannot mark a post as safe.
@@ -32,8 +34,8 @@ Current detector: `DETECTOR_VERSION` in `background.js` (cache keys include this
 
 ### Escalation to Tier 2 (LLM)
 
-- If Tier 1 does not match, the pipeline **defaults to the LLM** when you have active shields, unless the snippet is very short or reads as **pure meta** (casting, reviews, release, production, music) with no spoiler-shaped cues.
-- Favors **recall** over exhaustive regex lists.
+- If Tier 1 does not match, the text stays visible without an LLM call, except for leak phrasing, rumoured appearances and text that calls itself a spoiler (see blind escalation below).
+- **Test cases skip this filter:** `containerTag: "FIXTURE"` always asks the LLM. A pass there does not prove that a real page would send the post.
 
 ### Deterministic gates
 
@@ -59,7 +61,7 @@ High-signal patterns can short-circuit to blur or hard-allow (e.g. relationship 
 - **X/Twitter:** full-card veil (backdrop) so media stays covered.
 - **Quote tweets:** quoted-card text merged into the snippet sent for classification.
 - **Prefetch:** larger intersection margin (~1400px) + eager queueing for near-viewport nodes.
-- **Reddit:** reveal is **per comment** on threads; feed posts target `shreddit-post` (the wrapping `<article data-post-id>` shell is ignored so the card is not evaluated twice). **not a spoiler?** on feed posts is placed in the action row beside Share when possible.
+- **Reddit:** reveal is **per comment** on threads; feed posts target `shreddit-post` (the wrapping `<article data-post-id>` shell is ignored so the card is not evaluated twice). **Not a spoiler?** on feed posts is placed in the action row beside Share when possible. On comments it goes inside `shreddit-comment-action-row`, after the “…” button, using that element's `overflow` slot; with little room the label opens as a bubble above.
 - **YouTube:** video tiles, comments, and the watch page's title and description. YouTube reuses its nodes for new content, so they are blurred in place with CSS (never wrapped), rechecked when their text changes (`refreshChangedYouTubeContainers`), and reveals are remembered by text. Comments are checked with the video title as preceding context.
 - **Virtualized feeds (X):** removed nodes are cleaned up (unobserve + queue).
 - **Edge cases:** `image/*` documents and missing `document.head` handled without throwing; if `chrome.runtime` disappears after extension reload, scanning stops quietly for that tab (refresh after reload).
@@ -74,7 +76,7 @@ High-signal patterns can short-circuit to blur or hard-allow (e.g. relationship 
 ## Popup / storage model
 
 - **Sync:** `protectedShows`, `activeProtectedShows`, `showTmdbIds` (paused titles are skipped by the background check).
-- **Local:** `showContexts`, `storyRetries`, `showThumbnails`, `evalCache`, `false_positives`, `missed_spoilers`.
+- **Local:** `showContexts`, `storyRetries`, `nicknamesRetryAt`, `showThumbnails`, `evalCache`, `false_positives`, `missed_spoilers`.
 - Adds require a TMDB suggestion row (id + media type); free-text titles are not accepted.
 
 ## Debug checklist
@@ -108,7 +110,7 @@ chrome.storage.local.set({ showContexts: {} });
 
 ## When the AI cannot answer
 
-- A missing or incomplete story graph is rebuilt while you browse: after 10 minutes, 1, 6 and 24 hours, then not again until you add the title again or change the OpenAI key. A missing or bad key and an empty account do not use up a try. Paused titles wait.
+- A missing or incomplete story graph is rebuilt while you browse: after 10 minutes, 1, 6 and 24 hours, then not again until you add the title again or change the OpenAI key. A missing or bad key and an empty account do not use up a try. Paused titles wait. A title with no story yet, such as a film that is not out, is asked about once a week (`isEmpty`).
 - OpenAI calls have a time limit and one retry (dropped connection, 429, 5xx). Keys are read on every call, so a new one works at once.
 - `reportJudgeHealth` stores the reason in `chrome.storage.local` as `protectionIssue` (`no-key`, `bad-key`, `no-credit`, `unreachable`), which shows a `!` badge and a warning in the popup. `unreachable` needs three failed posts in a row (counted in storage, since the service worker restarts). The next answer or a changed key clears it.
 - A verdict with `checkFailed` is not cached. The page marks the post `data-plot-armor-check-failed` and checks it again after 5 s, 30 s, then every 2 min, or as soon as the key changes or the issue clears. `no-key`, `bad-key` and `rejected` (OpenAI refused that one request) skip the timer.
