@@ -4,11 +4,13 @@
 const REPORT_LISTS = {
   missed_spoilers: {
     tab: "Got through",
-    empty: "Nothing here yet. Point at a post with a spoiler that wasn't hidden and click its shield icon.",
+    emptyTitle: "No missed spoilers yet",
+    emptyHint: "If a spoiler gets through, point at the post and click its shield.",
   },
   false_positives: {
     tab: "Hidden by mistake",
-    empty: "Nothing here yet. After you show a hidden post, click “Not a spoiler?” if it should not have been hidden.",
+    emptyTitle: "Nothing hidden by mistake yet",
+    emptyHint: "If a post shouldn't have been hidden, show it, then click “Not a spoiler?”.",
   },
 };
 const REPORT_KEYS = Object.keys(REPORT_LISTS);
@@ -218,7 +220,8 @@ function renderReports() {
   byId("clearReportsBtn").disabled = !shown.length;
   byId("clearReportsConfirm").hidden = true;
   byId("reportsEmpty").hidden = shown.length > 0;
-  byId("reportsEmpty").textContent = REPORT_LISTS[shownList].empty;
+  byId("reportsEmptyTitle").textContent = REPORT_LISTS[shownList].emptyTitle;
+  byId("reportsEmptyHint").textContent = REPORT_LISTS[shownList].emptyHint;
   byId("reportsList").replaceChildren(...[...shown].reverse().map(buildReportItem));
 }
 

@@ -103,7 +103,7 @@ Copy [`.env.example`](.env.example) to `.env` (gitignored) to supply the OpenAI 
 The settings page holds your keys, lets you choose which sites it works on, lists your reports and shows how many posts needed the AI.
 
 <div align="center">
-  <img src="./docs/settings.png" width="560" alt="Settings page with keys, site switches, reports and activity" />
+  <img src="./docs/settings.png" width="760" alt="Settings page with keys, site switches, reports and activity" />
   <br />
   <sub>The settings page (sample reports and numbers).</sub>
 </div>
