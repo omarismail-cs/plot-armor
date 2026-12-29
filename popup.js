@@ -256,7 +256,9 @@ function renderShows(shows) {
 
     const posterImg = document.createElement("img");
     posterImg.className = "poster";
-    fillPosterImg(posterImg, posterUrlFromPath(showThumbnails[show]), show);
+    const posterUrl = posterUrlFromPath(showThumbnails[show]);
+    fillPosterImg(posterImg, posterUrl, show);
+    if (posterUrl) li.style.setProperty("--poster", `url("${CSS.escape(posterUrl)}")`);
 
     const meta = document.createElement("div");
     meta.className = "meta-content";

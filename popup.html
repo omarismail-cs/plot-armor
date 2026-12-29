@@ -306,15 +306,57 @@
       }
 
       .media-row {
+        position: relative;
+        isolation: isolate;
         display: flex;
         align-items: center;
         gap: 14px;
-        padding: 10px 8px;
+        padding: 10px 8px 10px 20px;
         border-radius: var(--radius);
       }
 
       .media-row:hover {
         background: var(--surface);
+      }
+
+      /* While a shield is on: tape stripes down the side and a glow in the poster's colours. */
+      .media-row::before,
+      .media-row::after {
+        content: "";
+        position: absolute;
+        pointer-events: none;
+        transition: opacity 240ms var(--ease), transform 240ms var(--ease);
+      }
+
+      .media-row::before {
+        left: 8px;
+        top: 11px;
+        bottom: 11px;
+        width: 4px;
+        border-radius: 999px;
+        background: linear-gradient(#ffc857 20%, #ff9e3d 0 40%, #ff7a4d 0 60%, #ff5e7e 0 80%, #d94f6c 0);
+      }
+
+      /* The mask fades it out before the row ends, so rows don't get edges. */
+      .media-row::after {
+        z-index: -1;
+        inset: 0;
+        background: var(--poster, none) center / cover;
+        filter: blur(18px) saturate(1.6);
+        opacity: 0.5;
+        -webkit-mask: radial-gradient(75% 60% at 18% 50%, #000 20%, transparent);
+        mask: radial-gradient(75% 60% at 18% 50%, #000 20%, transparent);
+      }
+
+      .show-paused::before,
+      .is-loading::before {
+        opacity: 0;
+        transform: scaleY(0.2);
+      }
+
+      .show-paused::after,
+      .is-loading::after {
+        opacity: 0;
       }
 
       .meta-content {
