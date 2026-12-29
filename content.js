@@ -2280,19 +2280,19 @@ function resetAndReevaluate() {
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (observersStopped) return;
+  // Saved data is closed to pages, so the background worker sends these signals instead.
   // The key changed, or the AI is answering again.
-  const keyChanged = areaName === "local" && Boolean(changes.OPENAI_API_KEY);
-  const issueCleared =
-    areaName === "local" && Boolean(changes.protectionIssue?.oldValue && !changes.protectionIssue.newValue);
+  const keyChanged = areaName === "session" && Boolean(changes.keyChangedSignal);
+  const issueCleared = areaName === "session" && Boolean(changes.issueClearedSignal);
   if (keyChanged) openAiKeyVersion += 1;
   if (keyChanged || issueCleared) {
     recheckAttempts = 0;
     recheckFailedContainers();
   }
-  const localContextChanged = areaName === "local" && Boolean(changes.showContexts);
+  const storiesChanged = areaName === "session" && Boolean(changes.storiesChangedSignal);
   const syncShowsChanged =
     areaName === "sync" && Boolean(changes.protectedShows || changes.activeProtectedShows);
-  if (!localContextChanged && !syncShowsChanged) return;
+  if (!storiesChanged && !syncShowsChanged) return;
   debugLog("Storage changed, resetting reevaluation", { areaName });
   resetAndReevaluate();
 });
