@@ -460,12 +460,14 @@
       }
 
       .media-row .status[data-ref]::after {
-        content: " · " attr(data-ref);
+        /* The part after the slash is for screen readers: the code is only for looks. */
+        content: " · " attr(data-ref) / "";
         opacity: 0;
         transition: opacity var(--dur) var(--ease);
       }
 
-      .media-row:is(:hover, :focus-within) .status::after {
+      /* Not :focus-within: a clicked switch keeps the focus after the mouse has left. */
+      .media-row:is(:hover, :has(:focus-visible)) .status::after {
         opacity: 0.7;
       }
 
