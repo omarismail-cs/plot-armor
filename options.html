@@ -406,10 +406,18 @@
         padding-top: 12px;
       }
 
-      #clearReportsConfirm {
+      /* Far enough apart not to click the wrong one. */
+      .actions {
+        column-gap: 24px;
+      }
+
+      .confirm {
         padding: 12px 0;
-        border-bottom: 1px solid var(--border);
         font-size: 14px;
+      }
+
+      #clearReportsConfirm {
+        border-bottom: 1px solid var(--border);
       }
 
       .empty {
@@ -578,10 +586,15 @@
               <summary>Details</summary>
               <pre id="metricsSummary"></pre>
             </details>
-            <div class="row">
+            <div class="row actions">
               <button type="button" id="copyMetricsBtn" class="text-btn">Copy details</button>
               <button type="button" id="resetMetricsBtn" class="text-btn">Reset counts</button>
               <span id="metricsStatus" class="status" role="status"></span>
+            </div>
+            <div class="row confirm" id="resetMetricsConfirm" hidden>
+              <span>Set all counts back to zero?</span>
+              <button type="button" id="resetMetricsOkBtn" class="btn-danger">Reset</button>
+              <button type="button" id="resetMetricsCancelBtn">Keep</button>
             </div>
           </section>
 
@@ -597,13 +610,13 @@
                 <button type="button" id="missedTab" aria-pressed="true"></button>
                 <button type="button" id="wrongTab" aria-pressed="false"></button>
               </div>
-              <div class="row">
+              <div class="row actions">
                 <button type="button" id="exportReportsBtn" class="text-btn">Export all reports</button>
                 <button type="button" id="clearReportsBtn" class="text-btn">Delete this list</button>
               </div>
             </div>
             <span id="reportsStatus" class="status" role="status"></span>
-            <div class="row" id="clearReportsConfirm" hidden>
+            <div class="row confirm" id="clearReportsConfirm" hidden>
               <span id="clearReportsText"></span>
               <button type="button" id="clearReportsOkBtn" class="btn-danger">Delete</button>
               <button type="button" id="clearReportsCancelBtn">Keep</button>

@@ -326,7 +326,14 @@ byId("copyMetricsBtn").addEventListener("click", async () => {
   }
 });
 
-byId("resetMetricsBtn").addEventListener("click", async () => {
+byId("resetMetricsBtn").addEventListener("click", () => {
+  byId("resetMetricsConfirm").hidden = false;
+});
+byId("resetMetricsCancelBtn").addEventListener("click", () => {
+  byId("resetMetricsConfirm").hidden = true;
+});
+byId("resetMetricsOkBtn").addEventListener("click", async () => {
+  byId("resetMetricsConfirm").hidden = true;
   try {
     renderMetrics(await requestMetrics("RESET_METRICS"));
     showStatus(byId("metricsStatus"), "Counts reset");
