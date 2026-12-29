@@ -36,6 +36,16 @@ function showStatus(element, message, isError = false) {
   );
 }
 
+/** Focus goes to the safe answer when a question opens, then to `next`, so the keyboard never loses its place. */
+function openQuestion(boxId, keepButtonId) {
+  byId(boxId).hidden = false;
+  byId(keepButtonId).focus();
+}
+function closeQuestion(boxId, next) {
+  byId(boxId).hidden = true;
+  next.focus();
+}
+
 // --- Keys ---
 
 async function loadSavedKeys() {
@@ -252,10 +262,16 @@ byId("exportReportsBtn").addEventListener("click", () => {
 byId("clearReportsBtn").addEventListener("click", () => {
   const count = reports[shownList].length;
   byId("clearReportsText").textContent = `Delete ${count} report${count === 1 ? "" : "s"} for good?`;
-  byId("clearReportsConfirm").hidden = false;
+  openQuestion("clearReportsConfirm", "clearReportsCancelBtn");
 });
-byId("clearReportsCancelBtn").addEventListener("click", renderReports);
-byId("clearReportsOkBtn").addEventListener("click", () => deleteReports(reports[shownList]));
+byId("clearReportsCancelBtn").addEventListener("click", () => {
+  closeQuestion("clearReportsConfirm", byId("clearReportsBtn"));
+});
+byId("clearReportsOkBtn").addEventListener("click", () => {
+  // The delete button is off once the list is empty.
+  closeQuestion("clearReportsConfirm", tabButtons[shownList]);
+  deleteReports(reports[shownList]);
+});
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "local") return;
@@ -327,13 +343,13 @@ byId("copyMetricsBtn").addEventListener("click", async () => {
 });
 
 byId("resetMetricsBtn").addEventListener("click", () => {
-  byId("resetMetricsConfirm").hidden = false;
+  openQuestion("resetMetricsConfirm", "resetMetricsCancelBtn");
 });
 byId("resetMetricsCancelBtn").addEventListener("click", () => {
-  byId("resetMetricsConfirm").hidden = true;
+  closeQuestion("resetMetricsConfirm", byId("resetMetricsBtn"));
 });
 byId("resetMetricsOkBtn").addEventListener("click", async () => {
-  byId("resetMetricsConfirm").hidden = true;
+  closeQuestion("resetMetricsConfirm", byId("resetMetricsBtn"));
   try {
     renderMetrics(await requestMetrics("RESET_METRICS"));
     showStatus(byId("metricsStatus"), "Counts reset");
