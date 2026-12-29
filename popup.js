@@ -15,7 +15,8 @@ const emptyEl = document.getElementById("emptyState");
 const metricsTextEl = document.getElementById("metricsText");
 const suggestionsEl = document.getElementById("suggestions");
 const listHeadEl = document.getElementById("listHead");
-const toggleAllBtn = document.getElementById("toggleAllBtn");
+const enableAllBtn = document.getElementById("enableAllBtn");
+const pauseAllBtn = document.getElementById("pauseAllBtn");
 const warningEl = document.getElementById("protectionWarning");
 const warningTextEl = document.getElementById("protectionWarningText");
 
@@ -184,7 +185,8 @@ function updateListHead(shows) {
   const activeCount = shows.filter((s) => isShowActive(s)).length;
   listHeadEl.hidden = !shows.length;
   metricsTextEl.textContent = `${activeCount} of ${shows.length} shields on`;
-  toggleAllBtn.textContent = activeCount ? "Pause all" : "Enable all";
+  enableAllBtn.disabled = activeCount === shows.length;
+  pauseAllBtn.disabled = activeCount === 0;
 }
 
 function rowForShow(show) {
@@ -579,10 +581,8 @@ async function setAllShields(active) {
   else renderShows(shows);
 }
 
-toggleAllBtn.addEventListener("click", async () => {
-  const shows = await loadSyncState();
-  setAllShields(!shows.some((show) => isShowActive(show)));
-});
+enableAllBtn.addEventListener("click", () => setAllShields(true));
+pauseAllBtn.addEventListener("click", () => setAllShields(false));
 
 Promise.all([loadSyncState(), loadThumbnails()]).then(([shows]) => {
   renderShows(shows);

@@ -95,7 +95,7 @@ Copy [`.env.example`](.env.example) to `.env` (gitignored) to supply the OpenAI 
 ## Usage
 
 1. Open the popup, type a title and pick it from the results.
-2. Click the clapperboard to pause or resume a title, or use **pause all**.
+2. Click the clapperboard to pause or resume a title, or use **enable all** and **pause all**.
 3. Browse as usual and click a hidden post to show it.
 4. If it was hidden by mistake, click **not a spoiler?** beside the post's own buttons.
 5. If a spoiler got through, point at the post and click its shield icon. Click again to undo.

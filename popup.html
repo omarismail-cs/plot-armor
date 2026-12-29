@@ -79,7 +79,7 @@
 
       .crt-lines {
         z-index: 50;
-        background: repeating-linear-gradient(rgba(0, 0, 0, 0.17) 0 1px, transparent 1px 3px);
+        background: repeating-linear-gradient(rgba(0, 0, 0, 0.09) 0 1px, transparent 1px 3px);
       }
 
       .accent-stripe {
@@ -258,6 +258,18 @@
         border-top: 1px solid var(--border);
         font-size: 13px;
         color: var(--muted-foreground);
+      }
+
+      .list-actions {
+        display: flex;
+        gap: 14px;
+      }
+
+      .list-actions .text-btn:disabled {
+        color: var(--muted-foreground);
+        opacity: 0.45;
+        cursor: default;
+        text-decoration: none;
       }
 
       .scroll-area {
@@ -508,7 +520,10 @@
 
     <div id="listHead" class="list-head" hidden>
       <span id="metricsText"></span>
-      <button type="button" id="toggleAllBtn" class="text-btn"></button>
+      <span class="list-actions">
+        <button type="button" id="enableAllBtn" class="text-btn">Enable all</button>
+        <button type="button" id="pauseAllBtn" class="text-btn">Pause all</button>
+      </span>
     </div>
 
     <div class="scroll-area">
