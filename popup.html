@@ -302,11 +302,66 @@
         max-height: 320px;
       }
 
+      /* The empty screen is a clapperboard with the message written on it. */
       #emptyState {
+        width: 288px;
+        margin: 54px auto 22px;
+        filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.45));
+      }
+
+      .slate-top {
+        display: block;
+        overflow: visible;
+      }
+
+      /* Claps once when it appears, then stays open. */
+      .slate-arm {
+        transform-origin: 14px 30px;
+        transform: rotate(-9deg);
+        animation: pa-clap 700ms 250ms ease-in-out;
+      }
+
+      @keyframes pa-clap {
+        25% {
+          transform: rotate(-13deg);
+        }
+        45%,
+        55% {
+          transform: rotate(0deg);
+        }
+      }
+
+      .slate-board {
         margin: 0;
-        padding: 26px 28px 30px;
-        text-align: center;
+        padding: 0 16px 16px;
+        border: 1px solid #3d3129;
+        border-top: 0;
+        border-radius: 0 0 10px 10px;
+        background: linear-gradient(#211a16, #1a1411);
         color: var(--muted-foreground);
+        font-size: 13px;
+      }
+
+      .slate-fields {
+        display: flex;
+        margin: 0 -16px 14px;
+        border-bottom: 1px solid #3d3129;
+        font: 500 11px/1 var(--font-mono);
+      }
+
+      .slate-fields span {
+        flex: 1;
+        padding: 10px 0 10px 16px;
+      }
+
+      .slate-fields span + span {
+        border-left: 1px solid #3d3129;
+      }
+
+      .slate-fields b {
+        margin-left: 5px;
+        font-weight: 500;
+        color: var(--primary);
       }
 
       #emptyState strong {
@@ -428,104 +483,49 @@
         }
       }
 
-      .toggle-btn {
+      /* The same switch as on the settings page. */
+      .switch {
+        appearance: none;
         position: relative;
-        display: grid;
-        place-items: center;
         flex: none;
         width: 40px;
-        height: 40px;
-        border-radius: 8px;
+        height: 22px;
+        margin: 0;
+        border: 1px solid var(--border);
+        border-radius: 5px;
+        background: var(--background);
         cursor: pointer;
+        transition: background var(--dur) ease, border-color var(--dur) ease;
       }
 
-      .pa-clapper-input {
+      .switch::before {
+        content: "";
         position: absolute;
-        opacity: 0;
-        width: 0;
-        height: 0;
+        inset: 3px auto 3px 3px;
+        width: 14px;
+        border-radius: 3px;
+        background: #7d6d5e;
+        transition: transform var(--dur) ease, background var(--dur) ease;
       }
 
-      .pa-clapper-ui {
-        display: flex;
-        width: 36px;
-        height: 36px;
-        color: #7d6d5e;
-        transition: color var(--dur) var(--ease);
+      /* A bigger area to click. */
+      .switch::after {
+        content: "";
+        position: absolute;
+        inset: -11px -6px;
       }
 
-      .pa-clapper-ui svg {
-        display: block;
-        width: 100%;
-        height: 100%;
-        overflow: visible;
+      .switch:checked {
+        border-color: var(--primary);
+        background: rgba(255, 158, 61, 0.18);
       }
 
-      .pa-clapper-body,
-      .pa-clapper-arm {
-        transform-box: view-box;
+      .switch:checked::before {
+        background: var(--primary);
+        transform: translateX(18px);
       }
 
-      .pa-clapper-body {
-        transform-origin: 15px 24px;
-      }
-
-      .pa-clapper-arm {
-        transform-origin: 5px 10.4px;
-      }
-
-      .pa-clapper-play {
-        fill: var(--surface);
-      }
-
-      /* Paused: the arm accelerates into the clap instead of easing out. */
-      .pa-clapper-input:not(:checked) + .pa-clapper-ui .pa-clapper-arm {
-        transform: rotate(0deg);
-        transition: transform 170ms cubic-bezier(0.45, 0, 0.85, 0.4);
-      }
-
-      /* Active: the arm lifts with a light spring. */
-      .pa-clapper-input:checked + .pa-clapper-ui .pa-clapper-arm {
-        transform: rotate(-20deg);
-        transition: transform 320ms cubic-bezier(0.22, 1.32, 0.4, 1);
-      }
-
-      .pa-clapper-input:checked + .pa-clapper-ui {
-        color: var(--primary);
-      }
-
-      .toggle-btn:hover .pa-clapper-input:not(:checked):not(:disabled) + .pa-clapper-ui {
-        color: var(--muted-foreground);
-      }
-
-      .toggle-btn:hover .pa-clapper-input:not(:checked):not(:disabled) + .pa-clapper-ui .pa-clapper-arm {
-        transform: rotate(-11deg);
-        transition: transform 200ms cubic-bezier(0.22, 1.2, 0.4, 1);
-      }
-
-      /* Board settles for one beat after the arm snaps shut. */
-      .pa-clapper-ui.is-clapping .pa-clapper-body {
-        animation: pa-clap-settle 220ms ease-out;
-      }
-
-      @keyframes pa-clap-settle {
-        0% {
-          transform: translateY(0) scaleY(1);
-        }
-        40% {
-          transform: translateY(0.6px) scaleY(0.965);
-        }
-        100% {
-          transform: translateY(0) scaleY(1);
-        }
-      }
-
-
-      .toggle-btn:has(.pa-clapper-input:focus-visible) {
-        outline: 2px solid var(--primary);
-      }
-
-      .toggle-btn:has(.pa-clapper-input:disabled) {
+      .switch:disabled {
         opacity: 0.4;
         cursor: default;
       }
@@ -608,10 +608,40 @@
     </div>
 
     <div class="scroll-area">
-      <p id="emptyState" hidden>
-        <strong>Nothing protected yet</strong>
-        Search for a show or movie above, and Plot Armor will hide its spoilers as you browse.
-      </p>
+      <div id="emptyState" hidden>
+        <svg class="slate-top" width="288" height="48" viewBox="0 0 288 48" aria-hidden="true">
+          <clipPath id="slateBar"><rect x="4" width="284" height="16" rx="2" /></clipPath>
+          <g class="slate-arm">
+            <g transform="translate(0 14)" clip-path="url(#slateBar)">
+              <rect width="288" height="16" fill="#2b221d" />
+              <path fill="#ffc857" d="M56 0h17L63 16h-17z" />
+              <path fill="#ffb347" d="M92 0h17L99 16h-17z" />
+              <path fill="#ff9e3d" d="M128 0h17L135 16h-17z" />
+              <path fill="#ff7a4d" d="M164 0h17L171 16h-17z" />
+              <path fill="#ff6a66" d="M200 0h17L207 16h-17z" />
+              <path fill="#ff5e7e" d="M236 0h17L243 16h-17z" />
+              <path fill="#d94f6c" d="M272 0h17L279 16h-17z" />
+            </g>
+          </g>
+          <g transform="translate(0 32)" clip-path="url(#slateBar)">
+            <rect width="288" height="16" fill="#2b221d" />
+              <path fill="#ffc857" d="M46 0h17L73 16h-17z" />
+              <path fill="#ffb347" d="M82 0h17L109 16h-17z" />
+              <path fill="#ff9e3d" d="M118 0h17L145 16h-17z" />
+              <path fill="#ff7a4d" d="M154 0h17L181 16h-17z" />
+              <path fill="#ff6a66" d="M190 0h17L217 16h-17z" />
+              <path fill="#ff5e7e" d="M226 0h17L253 16h-17z" />
+              <path fill="#d94f6c" d="M262 0h17L289 16h-17z" />
+          </g>
+          <path d="M3 12h22l18 20v16H0V15a3 3 0 0 1 3-3z" fill="#3d3129" />
+          <g fill="#a08d7a"><circle cx="14" cy="23" r="2.4" /><circle cx="11" cy="40" r="2.4" /><circle cx="32" cy="40" r="2.4" /></g>
+        </svg>
+        <div class="slate-board">
+          <div class="slate-fields" aria-hidden="true"><span>Scene<b>1</b></span><span>Take<b>1</b></span><span>Roll<b>PA</b></span></div>
+          <strong>Nothing protected yet</strong>
+          Search for a show or movie above, and Plot Armor will hide its spoilers as you browse.
+        </div>
+      </div>
       <ul id="showList"></ul>
     </div>
 
