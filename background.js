@@ -20,11 +20,13 @@ const MINUTE_MS = 60 * 1000;
 const STORY_RETRY_DELAYS_MS = [10 * MINUTE_MS, 60 * MINUTE_MS, 6 * 60 * MINUTE_MS, 24 * 60 * MINUTE_MS];
 /** These fail before anything is charged, so they do not use up a retry. */
 const FREE_STORY_FAILURES = ["no-key", "bad-key", "no-credit"];
+const NICKNAMES_RETRY_AT_KEY = "nicknamesRetryAt";
+const NICKNAMES_RETRY_DELAY_MS = 6 * 60 * MINUTE_MS;
 /** A title without a story graph may be one that is being added this moment. */
 const NEW_STORY_WAIT_MS = 2 * MINUTE_MS;
 const SPOILER_CONFIDENCE_THRESHOLD = 0.58;
 const MIN_CONFIDENCE_FLOOR = 0.4;
-const DETECTOR_VERSION = "v15.18";
+const DETECTOR_VERSION = "v15.19";
 
 // --- Reports from the buttons on posts ---
 // Always saved here first. Copies go to Supabase when .env has its address, and wait here while it is down.
@@ -427,6 +429,75 @@ function canHardAllowReviewMeta(text, deathNameHitCount = 0) {
 
 const HIGH_RISK_SECTION_REGEX = /\b(premise|plot|synopsis|story|characters?)\b/i;
 const LOW_RISK_SECTION_REGEX = /\b(casting|production|reception|reviews?|music|soundtrack|broadcast|distribution|development|accolades?|home media|filming|notes|release|renewal|ratings)\b/i;
+/**
+ * Ordinary words that are also part of a character's or actor's name ("Will Byers", "Security Guard").
+ * They count as a name only when capitalised. From the casts of 480 popular titles.
+ */
+const ORDINARY_NAME_WORDS = new Set(
+  (
+    "accident acting action actor additional address addressed adult affairs after agency agent aircraft airline " +
+    "airplane airport akin alpha also amateur ancient angry animal announcement another archive archived area arms " +
+    "army arrow artist assembly assistant attack attacker auction audience auto automated away baby background bags " +
+    "band bank battle bear before behind being best beta bike bill bills black blind block blood blue body bomb book " +
+    "boot boss brain brand bridge bridges bright broad broken bubble buddy building buried burning business button " +
+    "call camera campaign captures carbon card care carrier case cash causes cell center chain chair chance channel " +
+    "character charge charitable charity chat check child children chips choose church circle citizens city civil " +
+    "civilian claiming class clear client clock clone cloud code coffee coins college comment commercial commission " +
+    "communications companion company competition computer construction contact control controller convenience cool " +
+    "cope core corner cotton council count counter country countryside couple course courses court crash crazy " +
+    "creative crew crime cross crowd customer daily dance dark data date dead death debt deep defence defense " +
+    "delivery department design designer desire desk detective director division doctor doom door double dozen draw " +
+    "dream drink driver driving drug dude during dying early earth eating edge editor editorial education emergency " +
+    "employee engineer engineering escape estate ethical even evil execution executive expert extra extract eyes face " +
+    "factory fair faith falls family fancy fantasy farm farmer farmers farming father feed field fields fight " +
+    "fighting film final finance fine fire first fish five flight flip floor food foot force foreign former four fred " +
+    "free freedom fresh friend friendly from front fuel full fund funny future gains gambling game garage garden gate " +
+    "gear general getting ghost giant glass going gold golf good government grade grandmother grant great greed green " +
+    "grey grocery gross group guide guns hack haha hand hands handy hang happy hardware head headed hearing heart " +
+    "hell high hill himself hire history hold hole holiday home homeless hood hope hospital host hours house huge " +
+    "human hundred hungry hurt identity idiot important insane inspired insurance interesting international " +
+    "interpreter interviewer investigation investor irrational island joking judge jump junior keyboard keys kids " +
+    "killed killer labs lady land lane language last later lawyer lazy lead leader leading leaving left legal lesser " +
+    "letter library light line list listening little live living loan local lock long looking loose lost loud love " +
+    "luck lucky lunch machine magic mail main maintenance major making manager mark market master masters match math " +
+    "mean medical member mental merit meter middle might miles military milk mine mini minor mins miss missing " +
+    "mission model moment monster month months moon more morning mother mountain mouse movie moving murder muscle " +
+    "music name nation national native near network newly news next nice night nobody note number office official " +
+    "older oldest only open opening operator ordinary organization other outside overall owner pace page pain parent " +
+    "park parking part partisan party passenger passing past patch patient pedestrian peer people person phone " +
+    "physics picking pickup pilot plain plane planning plant plastic play player playing plot pocket podcast police " +
+    "political pool pops porn post potential power president press pretty preview price pride primary prime prison " +
+    "private production program proud public publishing quick race radio random read reader reading real really " +
+    "record refuse relative remaining rental report resident resistance restaurant return rich right robot rock " +
+    "rocket rocks role roll room root rush safety said sake sales sane scary scene school science screen screw second " +
+    "secondary secret section security self sell sellers semi senior sense sent sequence server service sessions " +
+    "settle shift ship shocked shop short shorter shot show sign signing silly single sister skin skip slave sleeping " +
+    "slice slow small smoking social society solid solution song soon soul sound southern space speaker speech spirit " +
+    "sport spot stable stacks staff stage stand state statement station stealing steel steps stick stop store strange " +
+    "strategy street strike strong student stupid sudo suit summer super supermarket supply sweet switch table take " +
+    "takes talking target taxi teach teacher team teammate tech teen teenager teeth terminal that thin thing third " +
+    "threads three through ticket time tiny together tone tough tour town track traffic train travel treat tree " +
+    "trigger trip trouble truck true truth twice type uncanny under union unit universe university unknown various " +
+    "vendor versions victim video viral virtue vision voice voices waiting walking wall walls wants waste watch " +
+    "watching water weak wealthy weapons weather weeks well western white whose wife wild will wind wing wisdom wise " +
+    "with woman women wonder worker working world writer year years young younger zero"
+  ).split(" ")
+);
+
+/** Capitalised words that are not a name on their own, though a cast list can hold them ("One", "Aunt May"). */
+const NOT_SHORT_NAMES = new Set(
+  (
+    "a ace act add age ago ah air all am an and any are arm art as ask at ate bad bag bar bat bay be bed bee bet bid big bit " +
+    "box boy bus but buy by bye can car cat ceo col cop cow cry cut dad day did die dig do doc dog dr dry due ear eat egg ego " +
+    "eh end era etc eye fan far fat few fit fix fly for fox fun fur gas get go god got gun guy had has hat he her hey hi him " +
+    "his hit hot how i ice if ii iii ill in inc is it its iv jet job joy jr key kid kit lab law lay led leg let lie lot low lt " +
+    "ma mad man map may me men met mix mob mom mr mrs ms mud mum my net new no nor not now nun nut odd of off oh oil ok old on " +
+    "one or our out own pa pan pay pen per pet pop pro put ran rat raw red rid rip rob row run sad sat saw say sea see ser set " +
+    "she sir sit six sky so son spy sr sue sun tax tea ten the tie to toe too top toy try tv two uk up us use van vs war was " +
+    "way we wet who why win wit won wow yes yet you zoo"
+  ).split(" ")
+);
+
 const TIER1_TOKEN_BLOCKLIST = new Set([
   "the",
   "and",
@@ -1430,6 +1501,37 @@ Return a JSON object with exactly these keys:
   return parseStoryGraph(parsed);
 }
 
+/** Short names and nicknames people use for a title's characters, such as "Gus" for Gustavo Fring. */
+async function learnNicknames(showName, showContext) {
+  const names = normalizeList([
+    ...normalizeList(showContext.key_characters),
+    ...normalizeList(showContext.tmdb_character_names),
+  ]).slice(0, 80);
+  const raw = await callOpenAI(
+    [
+      {
+        role: "system",
+        content: `For each character below, think of the short form or nickname viewers use for them in posts.
+Examples: Gustavo Fring is "Gus", Daenerys Targaryen is "Dany", Captain America is "Cap", Siobhan Roy is "Shiv".
+RULES:
+- Only names in common use for this title. If a character has none, or you are not sure, leave the character out.
+- The nickname must be a different word from the ones in the character's name.
+- Leave out everyday words, pet names, insults and job titles.
+Return a JSON object with one key: nicknames, an object from character name to an array of nicknames.`,
+      },
+      { role: "user", content: `Title: ${showName}\nCharacters:\n${names.join("\n")}` },
+    ],
+    0,
+    { response_format: { type: "json_object" } }
+  );
+  const { nicknames } = JSON.parse(stripToJsonObject(raw));
+  const known = new Set(names.join(" ").toLowerCase().split(/\s+/));
+  return normalizeList(Object.values(nicknames || {}).flat())
+    .filter((name) => name.length >= 2 && name.length <= 20)
+    .filter((name) => !name.toLowerCase().split(/\s+/).every((word) => known.has(word)))
+    .slice(0, 40);
+}
+
 let perShowWrite = Promise.resolve();
 
 /**
@@ -1530,6 +1632,10 @@ async function handleShowAdded(showName, tmdbSelection = null, isCurrent = () =>
   } else if (tmdbSelection?.id) {
     incomplete = true;
   }
+  if (hasStoryGraph(context) && !incomplete) {
+    // Without them the title still works. They are asked for again later.
+    context.nicknames = await learnNicknames(showName, context).catch(() => undefined);
+  }
   await updateShowContexts((showContexts) => {
     if (showRemovals.get(showName) !== removalsAtStart || !isCurrent()) return false;
     // A failed, partial or empty rebuild must not replace a graph that already works.
@@ -1542,6 +1648,7 @@ async function handleShowAdded(showName, tmdbSelection = null, isCurrent = () =>
       const known = showContexts[showName]?.[key];
       if (!context[key]?.length && known?.length) context[key] = known;
     });
+    if (!context.nicknames) delete context.nicknames;
     showContexts[showName] = context;
   });
   debugLog(`${LOG_PREFIX} SHOW_ADDED stored story graph`, {
@@ -1661,6 +1768,26 @@ async function findStoryToRetry() {
   };
 }
 
+/** Titles added before nicknames existed, or whose request failed, get them here. */
+async function addMissingNicknames() {
+  const sync = await chrome.storage.sync.get(["protectedShows", "activeProtectedShows"]);
+  const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY, NICKNAMES_RETRY_AT_KEY]);
+  if (local[NICKNAMES_RETRY_AT_KEY] > Date.now()) return;
+  for (const showName of sync.protectedShows || []) {
+    const context = local[SHOW_CONTEXTS_KEY]?.[showName];
+    const isPaused = sync.activeProtectedShows?.[showName] === false;
+    if (isPaused || !hasStoryGraph(context) || context.nicknames || storyBuilds.has(showName)) continue;
+    // Saved first, so a request that is cut off waits too.
+    await chrome.storage.local.set({ [NICKNAMES_RETRY_AT_KEY]: Date.now() + NICKNAMES_RETRY_DELAY_MS });
+    const nicknames = await learnNicknames(showName, context);
+    await updateShowContexts((contexts) => {
+      if (!contexts[showName] || contexts[showName].nicknames) return false;
+      contexts[showName].nicknames = nicknames;
+    });
+    await chrome.storage.local.set({ [NICKNAMES_RETRY_AT_KEY]: 0 });
+  }
+}
+
 /** Called for every checked post, so it returns at once when nothing is due. */
 async function retryMissingStories() {
   if (isRetryingStories || Date.now() < nextStoryCheckAt) return;
@@ -1674,6 +1801,9 @@ async function retryMissingStories() {
       // 0 means something changed meanwhile, which needs another look.
     } while (next.showName || nextStoryCheckAt === 0);
     nextStoryCheckAt = next.nextAt;
+    await addMissingNicknames().catch((error) =>
+      console.warn(`${LOG_PREFIX} could not get nicknames`, normalizeUnknownError(error))
+    );
   } catch (error) {
     nextStoryCheckAt = Date.now() + MINUTE_MS;
     console.warn(`${LOG_PREFIX} could not retry story graphs`, normalizeUnknownError(error));
@@ -1878,6 +2008,37 @@ function matchTitle(text, showName) {
   return { isMentioned: [title, ...shortForms].some(isNamed), terms: [] };
 }
 
+/**
+ * Whether the text uses a short name ("Jon") or a nickname ("Gus") of a character.
+ * Many people share these, so they only bring the text to the LLM and are never evidence for a block.
+ */
+function mentionsShortName(text, showContext) {
+  const names = normalizeList([
+    ...normalizeList(showContext?.key_characters),
+    ...normalizeList(showContext?.tmdb_character_names),
+  ]);
+  const words = names.flatMap((name) => name.split(/\s+/)).map((word) => word.replace(/[^\p{L}'-]/gu, ""));
+  const nicknames = normalizeList(showContext?.nicknames);
+  const candidates = [...words.filter((word) => word.length === 3), ...nicknames].filter(
+    (name) => /^\p{Lu}/u.test(name) && !NOT_SHORT_NAMES.has(name.toLowerCase())
+  );
+  const known = new Set([...words, ...nicknames.flatMap((name) => name.split(/\s+/))].map((word) => word.toLowerCase()));
+  // In "Every Word Capitalised" text a capital after the name says nothing.
+  const allWords = text.match(/\p{L}[\p{L}'’-]*/gu) || [];
+  const isTitleCase = allWords.filter((word) => /^\p{Lu}/u.test(word)).length > allWords.length * 0.6;
+
+  return [...new Set(candidates)].some((name) => {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const mentions = text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_-])${escaped}(?![\\p{L}\\p{N}_-])(?:\\s+(\\p{Lu}[\\p{L}'’-]+))?`, "gu"));
+    return [...mentions].some((mention) => {
+      if (/\b(?:HBO|Pro)\s+$/.test(text.slice(0, mention.index))) return false;
+      // "Tom Brady" is somebody else.
+      const next = (mention[1] || "").replace(/['’]s$/, "").toLowerCase();
+      return !next || isTitleCase || known.has(next) || NOT_SHORT_NAMES.has(next);
+    });
+  });
+}
+
 function tier1AnalyzeShow(textToAnalyze, showContext, showName = "") {
   const normalizedText = normalizeForMatch(textToAnalyze);
   const entities = extractContextTerms(showContext);
@@ -1895,7 +2056,10 @@ function tier1AnalyzeShow(textToAnalyze, showContext, showName = "") {
     distinctiveTokens(full).forEach((token) => {
       const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const regex = new RegExp(`(^|\\W)${escaped}(?:['’]s)?(?=$|\\W)`, "i");
-      if (regex.test(normalizedText)) matchedTerms.push(token);
+      if (!regex.test(normalizedText)) return;
+      const capitalised = new RegExp(`\\b(?:${token[0].toUpperCase()}${token.slice(1)}|${token.toUpperCase()})\\b`);
+      if (ORDINARY_NAME_WORDS.has(token) && !capitalised.test(textToAnalyze)) return;
+      matchedTerms.push(token);
     });
   });
 
@@ -1907,7 +2071,7 @@ function tier1AnalyzeShow(textToAnalyze, showContext, showName = "") {
   }
 
   return {
-    isMatch: isMentioned || matchedTerms.length > 0,
+    isMatch: isMentioned || matchedTerms.length > 0 || mentionsShortName(textToAnalyze, showContext),
     matchedTerms,
     matchedCount: matchedTerms.length,
   };

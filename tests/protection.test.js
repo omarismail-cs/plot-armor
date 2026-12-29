@@ -27,7 +27,7 @@ function openAiReply(graph) {
 }
 
 /** `openAi(body)` returns the response for each OpenAI call; `seasons` makes TMDB describe a TV show. */
-function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", reports, slowRead = {} }) {
+function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", reports, slowRead = {}, nicknames = async () => ({}) }) {
   for (const key of ["OPENAI_API_KEY", "TMDB_READ_ACCESS_TOKEN"]) if (!(key in local)) local[key] = "test";
   let writes = 0;
   let badge = "";
@@ -55,7 +55,12 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
   const sandbox = {
     console: quietConsole,
     fetch: async (url, init) => {
-      if (String(url).includes("api.openai.com")) return openAi(JSON.parse(init.body), init);
+      if (String(url).includes("api.openai.com")) {
+        const body = JSON.parse(init.body);
+        if (!body.messages[0].content.includes("nickname")) return openAi(body, init);
+        const answer = await nicknames(body);
+        return answer.ok === false ? answer : openAiReply({ nicknames: answer });
+      }
       if (url === ".env") return { ok: Boolean(env), text: async () => env };
       if (url === "https://reports.example/") return reports(JSON.parse(init.body).report, init);
       if (seasons && String(url).includes("api.themoviedb.org")) return { ok: true, json: async () => tv };
@@ -333,6 +338,99 @@ test("checking for retries while a title is being saved does not queue it again"
   await wait(100);
   assert.equal(slowRead.key, "", "the read was held back");
   assert.equal(bg.local.storyRetries.Show, undefined);
+});
+
+const CAST = {
+  key_characters: ["Jon Snow", "Will Byers", "Tom Wambsgans", "Aunt May", "Max Mayfield", "Jim Hopper"],
+  character_deaths: ["Somebody Else dies."],
+  tmdb_character_names: ["Security Guard"],
+  tmdb_actor_names: ["Kit Harington"],
+  nicknames: ["Gus", "The Hound"],
+};
+/** Whether a post on a real page is sent to the AI. */
+async function goesToAi(text) {
+  let asked = 0;
+  const bg = loadBackground({ local: { showContexts: { Show: CAST } }, openAi: async () => ((asked += 1), notSpoiler()) });
+  const verdict = await bg.handleSemanticCheck(text, "", "", "P", "", ["Show"]);
+  assert.equal(verdict.isSpoiler, false, "a name alone never hides a post");
+  return asked > 0;
+}
+
+test("short names and nicknames bring a post to the AI", async () => {
+  for (const text of [
+    "Jon stabbing her mid kiss was a lot",
+    "I can't believe Jon's own men did that",
+    "Tom getting the job over all three of them was perfect",
+    "Jon Snow is back from up north again",
+    "that scene where Gus fixes his tie",
+    "The Hound went over the wall with him",
+    "Best Episode Ever And Jon Knew Nothing About It",
+  ])
+    assert.equal(await goesToAi(text), true, text);
+});
+
+test("short names that are words or other people do not", async () => {
+  for (const text of [
+    "Tom Brady was at our gate this morning",
+    "Is it on HBO Max or do I need another one",
+    "May is my favourite month of the year here",
+    "we moved the jon boat and the max load is fine",
+    "The hound next door barks all night long",
+    "Jonathan and Tomas went to the market today",
+  ])
+    assert.equal(await goesToAi(text), false, text);
+});
+
+test("ordinary words count as a name only when capitalised", async () => {
+  for (const text of ["this will take a while to finish", "the security team said it was fine", "the state of this city is something"])
+    assert.equal(await goesToAi(text), false, text);
+  for (const text of ["they found Will in the other place", "hopper was in that prison all along", "WILL IS IN THE WALLS"])
+    assert.equal(await goesToAi(text), true, text);
+});
+
+test("nicknames are saved with a new title, without the names it already had", async () => {
+  const bg = loadBackground({
+    openAi: async () => openAiReply({ key_characters: ["Gustavo Fring", "Walter White"], character_deaths: [] }),
+    nicknames: async () => ({ "Gustavo Fring": ["Gus"], "Walter White": ["Walter", "Walt"] }),
+  });
+  await bg.handleShowAdded("Show");
+  assert.deepEqual([...bg.local.showContexts.Show.nicknames], ["Gus", "Walt"]);
+});
+
+test("a title added before nicknames existed gets them once", async () => {
+  let asked = 0;
+  const { bg, requests } = loadWithRetry({
+    retry: null,
+    contexts: { Show: GOOD_GRAPH, Removed: GOOD_GRAPH },
+    openAi: async () => openAiReply(GOOD_GRAPH),
+    nicknames: async () => ((asked += 1), { "Ned Stark": ["Neddy"] }),
+  });
+  await wait(50);
+  bg.changeSync({ protectedShows: {} });
+  await wait(50);
+  assert.equal(asked, 1);
+  assert.equal(requests.length, 0, "the story graph is not built again");
+  assert.deepEqual([...bg.local.showContexts.Show.nicknames], ["Neddy"]);
+  assert.deepEqual([...bg.local.showContexts.Show.key_characters], GOOD_GRAPH.key_characters);
+});
+
+test("failed nicknames do not count as a failed title and are not asked for again right away", async () => {
+  let asked = 0;
+  const { bg, retries } = loadWithRetry({
+    retry: null,
+    contexts: { Show: GOOD_GRAPH },
+    openAi: async () => openAiReply(GOOD_GRAPH),
+    nicknames: async () => ((asked += 1), httpError(400)),
+  });
+  await wait(50);
+  bg.changeSync({ protectedShows: {} });
+  await wait(50);
+  assert.equal(asked, 1);
+  assert.equal(minutesAway(bg.local.nicknamesRetryAt), 360);
+  assert.equal(bg.local.storyRetries?.Show, undefined);
+  const added = loadBackground({ openAi: async () => openAiReply(GOOD_GRAPH), nicknames: async () => httpError(400) });
+  assert.equal((await added.handleShowAdded("Show")).incomplete, false);
+  assert.ok(!("nicknames" in added.local.showContexts.Show));
 });
 
 test("a failed add is remembered for a retry", async () => {

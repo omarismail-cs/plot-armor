@@ -25,6 +25,8 @@ Current detector: `DETECTOR_VERSION` in `background.js` (cache keys include this
 ### Tier 1 — local / story graph
 
 - Fast entity and story-graph matching.
+- **Name words** that are also ordinary words (`ORDINARY_NAME_WORDS`: "will", "security") count only when capitalised, otherwise *Stranger Things* sends every "will" to the LLM.
+- **Three-letter names and nicknames** (`mentionsShortName`: "Jon", "Gus") must be capitalised and not followed by another surname ("Tom Brady"). They only send the text to the LLM and are never evidence for a hard-block. Nicknames come from one extra AI call per title (`learnNicknames`); titles added earlier get theirs in the background.
 - Character and actor names also match word by word. **Titles match as whole phrases** (`matchTitle`), so "last" is not a hit for *The Last of Us*; short forms (`Last of Us`, `Daredevil`, a part before a colon, a long subtitle, no sequel number) count too, but only send the text to the LLM: they are never evidence for a hard-block.
 - Scan uses **main text + optional preceding context** so pronoun-only lines can inherit names from the line before.
 - Hard-allow rules must match the **main text**. The preceding text can only veto them, so a neighbouring comment cannot mark a post as safe.
@@ -32,8 +34,8 @@ Current detector: `DETECTOR_VERSION` in `background.js` (cache keys include this
 
 ### Escalation to Tier 2 (LLM)
 
-- If Tier 1 does not match, the pipeline **defaults to the LLM** when you have active shields, unless the snippet is very short or reads as **pure meta** (casting, reviews, release, production, music) with no spoiler-shaped cues.
-- Favors **recall** over exhaustive regex lists.
+- If Tier 1 does not match, the text stays visible without an LLM call, except for leak phrasing, rumoured appearances and text that calls itself a spoiler (see blind escalation below).
+- **Test cases skip this filter:** `containerTag: "FIXTURE"` always asks the LLM. A pass there does not prove that a real page would send the post.
 
 ### Deterministic gates
 
@@ -74,7 +76,7 @@ High-signal patterns can short-circuit to blur or hard-allow (e.g. relationship 
 ## Popup / storage model
 
 - **Sync:** `protectedShows`, `activeProtectedShows`, `showTmdbIds` (paused titles are skipped by the background check).
-- **Local:** `showContexts`, `storyRetries`, `showThumbnails`, `evalCache`, `false_positives`, `missed_spoilers`.
+- **Local:** `showContexts`, `storyRetries`, `nicknamesRetryAt`, `showThumbnails`, `evalCache`, `false_positives`, `missed_spoilers`.
 - Adds require a TMDB suggestion row (id + media type); free-text titles are not accepted.
 
 ## Debug checklist
