@@ -412,6 +412,29 @@ const REPORT_BUTTON_CSS = `
     background: linear-gradient(var(--pa-hover), var(--pa-hover)), var(--pa-bg);
   }
 
+  /* Always just the icon, with the words in a bubble above it. For rows without room, as on X. */
+  .plot-armor-report-btn--tip {
+    padding: 0 4px;
+    gap: 0;
+    max-width: none;
+  }
+  .plot-armor-report-btn--tip .plot-armor-report-btn-text {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 5px);
+    width: max-content;
+    padding: 2px 8px;
+    border-radius: 7px;
+    background: linear-gradient(var(--pa-hover), var(--pa-hover)), var(--pa-bg);
+    box-shadow: inset 0 0 0 1px var(--pa-icon);
+    pointer-events: none;
+    transition: opacity 0.18s ease, transform var(--pa-open);
+  }
+  .plot-armor-report-btn--tip:not(:hover, .is-pointed, :focus-visible, .reported) .plot-armor-report-btn-text {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
   @keyframes plot-armor-fade-in {
     from { opacity: 0; }
   }
@@ -925,6 +948,8 @@ function placeReportButton(container, button, { isQuiet = false } = {}) {
       floatReportButton(container, button);
       button.style.bottom = "4px";
     } else if (isQuiet) {
+      // Opening sideways would cover the like button.
+      button.classList.replace("plot-armor-report-btn--icon", "plot-armor-report-btn--tip");
       floatReportButton(actions.row, button);
       button.style.top = "50%";
       button.style.marginTop = "-12px";
@@ -935,7 +960,7 @@ function placeReportButton(container, button, { isQuiet = false } = {}) {
     } else {
       button.style.margin = "-2px 4px";
       // On a phone-width window the words would push the counts into each other.
-      if (actions.row.clientWidth < 440) button.classList.add("plot-armor-report-btn--icon");
+      if (actions.row.clientWidth < 440) button.classList.add("plot-armor-report-btn--tip");
       actions.row.insertBefore(button, actions.firstIcon);
     }
     return;
