@@ -108,6 +108,11 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
       if (url === `${EXTENSION_URL}.env`) return { ok: Boolean(env), text: async () => env };
       if (url === "https://reports.example/") return reports(JSON.parse(init.body).report, init);
       if (String(url).includes("wikipedia.org")) return answerAsWikipedia(new URL(url).searchParams, wiki);
+      if (details.searchAnswers && String(url).includes("/search/multi")) {
+        const answer = details.searchAnswers.shift();
+        if (answer) return answer;
+        throw new TypeError("Failed to fetch");
+      }
       if (details.isCutShort && String(url).includes("/season/")) return { ok: false, status: details.isCutShort };
       if (seasons && String(url).includes("api.themoviedb.org")) return { ok: true, json: async () => tv };
       return { ok: false, status: 404, text: async () => "" };
@@ -519,6 +524,14 @@ test("one refusal by Wikipedia pauses every title, and a check keeps what anothe
   bg.sync.protectedShows = [];
   await bg.sendMessage({ type: "SHOW_REMOVED", showName: "Show" });
   assert.equal(bg.local.storyChecks.Show, undefined);
+});
+
+test("a title search is tried once more when the connection drops", async () => {
+  const found = { ok: true, status: 200, json: async () => ({ results: [{ id: 5, media_type: "tv", name: "Loki" }] }) };
+  const search = (searchAnswers) =>
+    loadBackground({ openAi: async () => serverError, details: { searchAnswers } }).sendMessage({ type: "TMDB_SEARCH", query: "loki" });
+  assert.equal((await search([null, found])).data.results[0].title, "Loki");
+  assert.equal((await search([null, null, found])).ok, false, "not a third time");
 });
 
 test("a title removed while Wikipedia is refusing leaves no check behind", async () => {
