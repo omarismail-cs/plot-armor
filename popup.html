@@ -309,6 +309,32 @@
         color: var(--muted-foreground);
       }
 
+      .clapper {
+        display: block;
+        margin: 0 auto 12px;
+        overflow: visible;
+        color: var(--primary);
+        filter: drop-shadow(0 0 8px rgba(255, 158, 61, 0.35));
+      }
+
+      /* Claps once when it appears, then stays open. */
+      .clapper-arm {
+        transform-box: view-box;
+        transform-origin: 5px 10.4px;
+        transform: rotate(-20deg);
+        animation: pa-clap 700ms 250ms ease-in-out;
+      }
+
+      @keyframes pa-clap {
+        25% {
+          transform: rotate(-26deg);
+        }
+        45%,
+        55% {
+          transform: rotate(0deg);
+        }
+      }
+
       #emptyState strong {
         display: block;
         margin-bottom: 4px;
@@ -428,104 +454,49 @@
         }
       }
 
-      .toggle-btn {
+      /* The same switch as on the settings page. */
+      .switch {
+        appearance: none;
         position: relative;
-        display: grid;
-        place-items: center;
         flex: none;
         width: 40px;
-        height: 40px;
-        border-radius: 8px;
+        height: 22px;
+        margin: 0;
+        border: 1px solid var(--border);
+        border-radius: 5px;
+        background: var(--background);
         cursor: pointer;
+        transition: background var(--dur) ease, border-color var(--dur) ease;
       }
 
-      .pa-clapper-input {
+      .switch::before {
+        content: "";
         position: absolute;
-        opacity: 0;
-        width: 0;
-        height: 0;
+        inset: 3px auto 3px 3px;
+        width: 14px;
+        border-radius: 3px;
+        background: #7d6d5e;
+        transition: transform var(--dur) ease, background var(--dur) ease;
       }
 
-      .pa-clapper-ui {
-        display: flex;
-        width: 36px;
-        height: 36px;
-        color: #7d6d5e;
-        transition: color var(--dur) var(--ease);
+      /* A bigger area to click. */
+      .switch::after {
+        content: "";
+        position: absolute;
+        inset: -11px -6px;
       }
 
-      .pa-clapper-ui svg {
-        display: block;
-        width: 100%;
-        height: 100%;
-        overflow: visible;
+      .switch:checked {
+        border-color: var(--primary);
+        background: rgba(255, 158, 61, 0.18);
       }
 
-      .pa-clapper-body,
-      .pa-clapper-arm {
-        transform-box: view-box;
+      .switch:checked::before {
+        background: var(--primary);
+        transform: translateX(18px);
       }
 
-      .pa-clapper-body {
-        transform-origin: 15px 24px;
-      }
-
-      .pa-clapper-arm {
-        transform-origin: 5px 10.4px;
-      }
-
-      .pa-clapper-play {
-        fill: var(--surface);
-      }
-
-      /* Paused: the arm accelerates into the clap instead of easing out. */
-      .pa-clapper-input:not(:checked) + .pa-clapper-ui .pa-clapper-arm {
-        transform: rotate(0deg);
-        transition: transform 170ms cubic-bezier(0.45, 0, 0.85, 0.4);
-      }
-
-      /* Active: the arm lifts with a light spring. */
-      .pa-clapper-input:checked + .pa-clapper-ui .pa-clapper-arm {
-        transform: rotate(-20deg);
-        transition: transform 320ms cubic-bezier(0.22, 1.32, 0.4, 1);
-      }
-
-      .pa-clapper-input:checked + .pa-clapper-ui {
-        color: var(--primary);
-      }
-
-      .toggle-btn:hover .pa-clapper-input:not(:checked):not(:disabled) + .pa-clapper-ui {
-        color: var(--muted-foreground);
-      }
-
-      .toggle-btn:hover .pa-clapper-input:not(:checked):not(:disabled) + .pa-clapper-ui .pa-clapper-arm {
-        transform: rotate(-11deg);
-        transition: transform 200ms cubic-bezier(0.22, 1.2, 0.4, 1);
-      }
-
-      /* Board settles for one beat after the arm snaps shut. */
-      .pa-clapper-ui.is-clapping .pa-clapper-body {
-        animation: pa-clap-settle 220ms ease-out;
-      }
-
-      @keyframes pa-clap-settle {
-        0% {
-          transform: translateY(0) scaleY(1);
-        }
-        40% {
-          transform: translateY(0.6px) scaleY(0.965);
-        }
-        100% {
-          transform: translateY(0) scaleY(1);
-        }
-      }
-
-
-      .toggle-btn:has(.pa-clapper-input:focus-visible) {
-        outline: 2px solid var(--primary);
-      }
-
-      .toggle-btn:has(.pa-clapper-input:disabled) {
+      .switch:disabled {
         opacity: 0.4;
         cursor: default;
       }
@@ -609,6 +580,18 @@
 
     <div class="scroll-area">
       <p id="emptyState" hidden>
+        <svg class="clapper" width="56" height="56" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true">
+          <linearGradient id="clapperStripes" gradientUnits="userSpaceOnUse" x1="4" y1="0" x2="26" y2="0">
+            <stop stop-color="#ffc857" />
+            <stop offset="0.5" stop-color="#ff7a4d" />
+            <stop offset="1" stop-color="#ff5e7e" />
+          </linearGradient>
+          <path d="M4 11.8h22v10.4a2.2 2.2 0 0 1-2.2 2.2H6.2A2.2 2.2 0 0 1 4 22.2z" fill="rgba(255, 158, 61, 0.1)" />
+          <g class="clapper-arm" stroke="url(#clapperStripes)">
+            <rect x="4" y="5.4" width="22" height="5" rx="1.2" />
+            <path d="M9 10.4l2.4-5M14.6 10.4l2.4-5M20.2 10.4l2.4-5" />
+          </g>
+        </svg>
         <strong>Nothing protected yet</strong>
         Search for a show or movie above, and Plot Armor will hide its spoilers as you browse.
       </p>

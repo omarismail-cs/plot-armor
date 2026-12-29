@@ -135,26 +135,6 @@ function loadThumbnails() {
   });
 }
 
-let clapperSeq = 0;
-
-/** A slate with a play mark and a striped arm: open while the shield is on, shut while it is paused. */
-function clapperboardToggleUi() {
-  const armClipId = `pa-arm-clip-${++clapperSeq}`;
-  const stripes = [0, 1, 2, 3, 4].map((i) => `<path d="M${1 + i * 5.4} 11.4l3.2-6.4h3l-3.2 6.4z" />`).join("");
-  const wrap = document.createElement("span");
-  wrap.className = "pa-clapper-ui";
-  wrap.innerHTML = `
-    <svg viewBox="0 0 30 30" fill="currentColor" aria-hidden="true" focusable="false">
-      <clipPath id="${armClipId}"><rect x="4" y="5.4" width="22" height="5" rx="1.4" /></clipPath>
-      <g class="pa-clapper-body">
-        <path d="M4 11.6h22v10.6a2.2 2.2 0 0 1-2.2 2.2H6.2A2.2 2.2 0 0 1 4 22.2z" />
-        <path class="pa-clapper-play" d="M13 14.9v6l5-3z" />
-      </g>
-      <g class="pa-clapper-arm"><g clip-path="url(#${armClipId})">${stripes}</g></g>
-    </svg>`;
-  return wrap;
-}
-
 function shieldToggleLabel(show, active) {
   return active ? `Hiding ${show} spoilers. Click to pause` : `${show} is paused. Click to turn on`;
 }
@@ -196,21 +176,10 @@ function rowForShow(show) {
   return Array.from(listEl.children).find((el) => el.dataset?.show === show) || null;
 }
 
-function playClapSettle(ui) {
-  if (!ui) return;
-  ui.classList.remove("is-clapping");
-  void ui.getBoundingClientRect();
-  ui.classList.add("is-clapping");
-  ui.addEventListener("animationend", () => ui.classList.remove("is-clapping"), { once: true });
-}
-
-/**
- * Update one row in place. A full renderShows() replaces the clapper element
- * mid-transition, which cancels the swing animation before it can play.
- */
-function applyShieldState(show, active, { animate = false } = {}) {
+/** Updates one row in place. A full renderShows() would replace the switch while it is still sliding. */
+function applyShieldState(show, active) {
   const row = rowForShow(show);
-  const input = row?.querySelector(".pa-clapper-input");
+  const input = row?.querySelector(".switch");
   if (!input) return false;
 
   row.classList.toggle("show-paused", !active && !pendingKeywordSync.has(show));
@@ -218,8 +187,7 @@ function applyShieldState(show, active, { animate = false } = {}) {
   fillStatus(row.querySelector(".status"), show);
   if (input.checked !== active) input.checked = active;
   input.setAttribute("aria-label", shieldToggleLabel(show, active));
-  input.parentElement.title = shieldToggleLabel(show, active);
-  if (animate && !active) playClapSettle(row.querySelector(".pa-clapper-ui"));
+  input.title = shieldToggleLabel(show, active);
   return true;
 }
 
@@ -274,16 +242,14 @@ function renderShows(shows) {
 
     meta.append(titleEl, statusLine);
 
-    const toggleBtn = document.createElement("label");
-    toggleBtn.className = "toggle-btn";
-    toggleBtn.title = shieldToggleLabel(show, isShowActive(show));
     const swInput = document.createElement("input");
     swInput.type = "checkbox";
-    swInput.className = "pa-clapper-input";
+    swInput.setAttribute("role", "switch");
+    swInput.className = "switch";
     swInput.dataset.show = show;
     swInput.checked = isShowActive(show);
-    swInput.setAttribute("aria-label", shieldToggleLabel(show, isShowActive(show)));
-    toggleBtn.append(swInput, clapperboardToggleUi());
+    swInput.title = shieldToggleLabel(show, isShowActive(show));
+    swInput.setAttribute("aria-label", swInput.title);
 
     const removeBtn = document.createElement("button");
     removeBtn.type = "button";
@@ -302,7 +268,7 @@ function renderShows(shows) {
       li.classList.add("is-error");
     }
 
-    li.append(posterImg, meta, toggleBtn, removeBtn);
+    li.append(posterImg, meta, swInput, removeBtn);
     listEl.appendChild(li);
   });
 }
@@ -476,7 +442,7 @@ inputEl.addEventListener("input", () => {
 });
 
 listEl.addEventListener("change", async (event) => {
-  const input = event.target.closest(".pa-clapper-input");
+  const input = event.target.closest(".switch");
   if (!input) return;
   const showToToggle = input.dataset.show;
   if (!showToToggle) return;
@@ -484,7 +450,7 @@ listEl.addEventListener("change", async (event) => {
   const shows = await changeShows((saved) => {
     if (saved.includes(showToToggle)) activeShowMap[showToToggle] = active;
   });
-  applyShieldState(showToToggle, active, { animate: true });
+  applyShieldState(showToToggle, active);
   updateListHead(shows);
 });
 
@@ -610,7 +576,7 @@ async function setAllShields(active) {
       activeShowMap[show] = active;
     });
   });
-  const allApplied = shows.every((show) => applyShieldState(show, active, { animate: true }));
+  const allApplied = shows.every((show) => applyShieldState(show, active));
   if (allApplied) updateListHead(shows);
   else renderShows(shows);
 }
