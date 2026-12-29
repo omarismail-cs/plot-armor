@@ -76,6 +76,7 @@ function loadBackground() {
     clearInterval,
     crypto,
     URL,
+    URLSearchParams,
     AbortSignal,
     chrome: {
       action: { setBadgeText() {}, setBadgeBackgroundColor() {} },
