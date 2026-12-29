@@ -435,6 +435,16 @@ const REPORT_BUTTON_CSS = `
     transform: translateY(4px);
   }
 
+  /* The size of Reddit's own icons in a comment's row. */
+  .plot-armor-report-btn--comment {
+    height: 32px;
+    margin: 0;
+  }
+  .plot-armor-report-btn--comment svg {
+    width: 16px;
+    height: 16px;
+  }
+
   @keyframes plot-armor-fade-in {
     from { opacity: 0; }
   }
@@ -777,6 +787,9 @@ function queryRedditDeep(container, selector) {
   return null;
 }
 
+/** Room the longest label needs beside a comment's icons. With less, it opens as a bubble above. */
+const REDDIT_COMMENT_LABEL_WIDTH = 170;
+
 function findRedditActionBar(container) {
   if (!(container instanceof Element) || !isRedditHost()) return null;
 
@@ -809,13 +822,34 @@ function findRedditShareHost(actionBar) {
   return null;
 }
 
+/**
+ * Puts the button at the end of a comment's own icons. Those sit in a row inside Reddit's
+ * element, so a button next to that element would drop to the line below.
+ */
+function placeInRedditCommentRow(row, reportBtn) {
+  reportBtn.slot = "overflow";
+  reportBtn.classList.add("plot-armor-report-btn--comment");
+  row.appendChild(reportBtn);
+  const room = row.getBoundingClientRect().right - reportBtn.getBoundingClientRect().left;
+  if (room < REDDIT_COMMENT_LABEL_WIDTH) reportBtn.classList.add("plot-armor-report-btn--tip");
+}
+
 function placeRedditReportButton(container, reportBtn) {
   if (reportBtn.isConnected) return true;
 
   const actionBar = findRedditActionBar(container);
   if (!(actionBar instanceof Element)) return false;
 
+  const commentRow = actionBar.querySelector("shreddit-comment-action-row");
+  // Still loading: its icons are not there yet, so try again in a moment.
+  if (commentRow && !commentRow.shadowRoot) return false;
+
   actionBar.querySelectorAll(".plot-armor-report-btn").forEach((btn) => btn.remove());
+
+  if (commentRow?.shadowRoot.querySelector('slot[name="overflow"]')) {
+    placeInRedditCommentRow(commentRow, reportBtn);
+    return true;
+  }
 
   const root = actionBar.getRootNode();
   if (root instanceof ShadowRoot) ensurePlotArmorStylesInRoot(root);

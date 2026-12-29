@@ -61,7 +61,7 @@ High-signal patterns can short-circuit to blur or hard-allow (e.g. relationship 
 - **X/Twitter:** full-card veil (backdrop) so media stays covered.
 - **Quote tweets:** quoted-card text merged into the snippet sent for classification.
 - **Prefetch:** larger intersection margin (~1400px) + eager queueing for near-viewport nodes.
-- **Reddit:** reveal is **per comment** on threads; feed posts target `shreddit-post` (the wrapping `<article data-post-id>` shell is ignored so the card is not evaluated twice). **Not a spoiler?** on feed posts is placed in the action row beside Share when possible.
+- **Reddit:** reveal is **per comment** on threads; feed posts target `shreddit-post` (the wrapping `<article data-post-id>` shell is ignored so the card is not evaluated twice). **Not a spoiler?** on feed posts is placed in the action row beside Share when possible. On comments it goes inside `shreddit-comment-action-row`, after the “…” button, using that element's `overflow` slot; with little room the label opens as a bubble above.
 - **YouTube:** video tiles, comments, and the watch page's title and description. YouTube reuses its nodes for new content, so they are blurred in place with CSS (never wrapped), rechecked when their text changes (`refreshChangedYouTubeContainers`), and reveals are remembered by text. Comments are checked with the video title as preceding context.
 - **Virtualized feeds (X):** removed nodes are cleaned up (unobserve + queue).
 - **Edge cases:** `image/*` documents and missing `document.head` handled without throwing; if `chrome.runtime` disappears after extension reload, scanning stops quietly for that tab (refresh after reload).

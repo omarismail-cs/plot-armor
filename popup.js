@@ -215,7 +215,9 @@ function fillStatus(element, show) {
   const { text, hint = "" } = showStatus(show);
   element.textContent = text;
   element.title = hint;
-  element.dataset.ref = refIdForShow(show);
+  // Only beside a short status: the code takes up room even while it is hidden.
+  if (storyRetries[show] && isShowActive(show)) delete element.dataset.ref;
+  else element.dataset.ref = refIdForShow(show);
 }
 
 function updateListHead(shows) {

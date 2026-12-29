@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>plot armor</title>
+    <title>Plot Armor</title>
     <link
       href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,600,700&display=swap"
       rel="stylesheet"
@@ -345,7 +345,7 @@
         white-space: nowrap;
       }
 
-      .media-row .status::after {
+      .media-row .status[data-ref]::after {
         content: " · " attr(data-ref);
         opacity: 0;
         transition: opacity var(--dur) var(--ease);
