@@ -304,8 +304,12 @@ const REPORT_BUTTON_CSS = `
     all: initial;
     --pa-fg: #5c6670;
     --pa-strong: #14171a;
-    --pa-hover: rgba(20, 23, 26, 0.08);
+    --pa-hover: rgba(201, 103, 15, 0.16);
+    --pa-press: rgba(201, 103, 15, 0.3);
     --pa-icon: #c9670f;
+    /* Above the link that covers a whole Reddit post, like Reddit's own buttons. */
+    position: relative;
+    z-index: 2;
     display: inline-flex;
     align-items: center;
     flex: 0 0 auto;
@@ -325,12 +329,13 @@ const REPORT_BUTTON_CSS = `
     pointer-events: auto;
     user-select: none;
     animation: plot-armor-fade-in 0.15s ease;
-    transition: color 0.12s ease, background-color 0.12s ease, opacity 0.2s ease;
+    transition: color 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease, transform 0.08s ease, opacity 0.2s ease;
   }
   .plot-armor-report-btn[data-pa-theme="dark"] {
     --pa-fg: #9aa0a6;
     --pa-strong: #f1f1f1;
-    --pa-hover: rgba(255, 255, 255, 0.12);
+    --pa-hover: rgba(255, 158, 61, 0.2);
+    --pa-press: rgba(255, 158, 61, 0.36);
     --pa-icon: #ff9e3d;
   }
   .plot-armor-report-btn svg {
@@ -343,13 +348,19 @@ const REPORT_BUTTON_CSS = `
   .plot-armor-report-btn-text::after {
     content: attr(data-label);
   }
-  .plot-armor-report-btn:hover,
+  .plot-armor-report-btn:is(:hover, .is-pointed),
   .plot-armor-report-btn:focus-visible,
   .plot-armor-report-btn.reported {
     color: var(--pa-strong);
   }
-  .plot-armor-report-btn:hover {
+  .plot-armor-report-btn:is(:hover, .is-pointed) {
     background-color: var(--pa-hover);
+    box-shadow: inset 0 0 0 1px var(--pa-icon);
+  }
+  .plot-armor-report-btn:active,
+  .plot-armor-report-btn.reporting {
+    background-color: var(--pa-press);
+    transform: scale(0.95);
   }
   .plot-armor-report-btn:focus-visible {
     outline: 2px solid #f08c2e;
@@ -370,10 +381,10 @@ const REPORT_BUTTON_CSS = `
   }
 
   /* Only the icon until it is pointed at. */
-  .plot-armor-report-btn--icon:not(:hover, :focus-visible, .reported) {
+  .plot-armor-report-btn--icon:not(:hover, .is-pointed, :focus-visible, .reported) {
     padding: 0 4px;
   }
-  .plot-armor-report-btn--icon:not(:hover, :focus-visible, .reported) .plot-armor-report-btn-text {
+  .plot-armor-report-btn--icon:not(:hover, .is-pointed, :focus-visible, .reported) .plot-armor-report-btn-text {
     display: none;
   }
 
@@ -385,7 +396,7 @@ const REPORT_BUTTON_CSS = `
     z-index: 5;
     background-color: var(--pa-bg);
   }
-  .plot-armor-report-btn--float:hover {
+  .plot-armor-report-btn--float:is(:hover, .is-pointed) {
     background: linear-gradient(var(--pa-hover), var(--pa-hover)), var(--pa-bg);
   }
 
@@ -970,8 +981,68 @@ function setReportButtonState(button, label, ...states) {
   button.classList.add(...states);
 }
 
+/** Report buttons, with what a click on them does and when they were made. */
+const reportButtons = new Map();
+/** Reddit can take 5 seconds to make room for a button. One that is off the page after this is gone. */
+const REPORT_BUTTON_PLACEMENT_MS = 6000;
+let isWatchingCoveredButtons = false;
+
+/**
+ * The report button under the pointer when a link as big as the post lies on top of it,
+ * so the button itself gets no hover and no click.
+ */
+function findCoveredReportButton(event) {
+  const link = event.target instanceof Element ? event.target.closest("a") : null;
+  for (const [button, { createdAt }] of reportButtons) {
+    if (!button.isConnected) {
+      if (Date.now() - createdAt > REPORT_BUTTON_PLACEMENT_MS) reportButtons.delete(button);
+      continue;
+    }
+    if (!link || event.composedPath().includes(button)) continue;
+    const covers = (outer, x, y) => x >= outer.left && x <= outer.right && y >= outer.top && y <= outer.bottom;
+    const rect = button.getBoundingClientRect();
+    const cover = link.getBoundingClientRect();
+    if (
+      covers(rect, event.clientX, event.clientY) &&
+      covers(cover, rect.left, rect.top) &&
+      covers(cover, rect.right, rect.bottom) &&
+      cover.height >= rect.height * 2 &&
+      !button.classList.contains("reporting")
+    )
+      return button;
+  }
+  return null;
+}
+
+function watchCoveredReportButtons() {
+  if (isWatchingCoveredButtons) return;
+  isWatchingCoveredButtons = true;
+  document.addEventListener(
+    "pointermove",
+    (event) => {
+      if (!reportButtons.size) return;
+      const pointed = findCoveredReportButton(event);
+      for (const button of reportButtons.keys()) button.classList.toggle("is-pointed", button === pointed);
+    },
+    { passive: true, capture: true }
+  );
+  document.addEventListener(
+    "click",
+    (event) => {
+      const button = event.button === 0 && reportButtons.size ? findCoveredReportButton(event) : null;
+      if (!button) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      reportButtons.get(button).handler();
+    },
+    { capture: true }
+  );
+}
+
 /** Runs before the site's own click handling, which would open the post. */
 function onReportButtonClick(button, handler) {
+  reportButtons.set(button, { handler, createdAt: Date.now() });
+  watchCoveredReportButtons();
   button.addEventListener(
     "click",
     (event) => {
@@ -997,7 +1068,15 @@ function showNotSpoilerButton(container, meta) {
   const revealKey = getRevealKey(container);
   if (revealKey) button.dataset.paRevealKey = revealKey;
 
-  const autoRemoveTimer = setTimeout(() => button.remove(), 10000);
+  let autoRemoveTimer;
+  const removeLater = (delay) => {
+    autoRemoveTimer = setTimeout(() => {
+      // Not from under the pointer.
+      if (button.matches(":hover, .is-pointed, :focus-visible")) removeLater(2000);
+      else button.remove();
+    }, delay);
+  };
+  removeLater(10000);
   const finish = (label, holdMs, ...states) => {
     setReportButtonState(button, label, ...states);
     dismissReportButton(button, holdMs);
@@ -1014,7 +1093,7 @@ function showNotSpoilerButton(container, meta) {
       url: location.href,
     })
       .then((response) => {
-        if (response?.ok) finish("Saved", 1200, "reported");
+        if (response?.ok) finish("Thanks, saved", 2500, "reported");
         else showSendFailure();
       })
       .catch(showSendFailure);
