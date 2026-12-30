@@ -1688,6 +1688,10 @@ async function handleSemanticCheck(
     // Evaluate the highest-risk snippet inside long blocks for better relevance.
     const evaluationText = pickBestEvaluationText(text, matchedShows, showContexts);
 
+    // Names in the video title or the line before say what a post is about. They are no proof that it spoils anything.
+    const ownTier1ByShow = Object.fromEntries(
+      matchedShows.map((showName) => [showName, tier1AnalyzeShow(text, showContexts[showName], showName)])
+    );
     const signals = computeDeterministicSignals({
       text: evaluationText,
       fullText: text,
@@ -1696,7 +1700,7 @@ async function handleSemanticCheck(
       sectionHint,
       matchedShows,
       protectedShows,
-      tier1ByShow,
+      tier1ByShow: ownTier1ByShow,
       showContexts,
     });
     // The LLM decides a possible one-word death, so an overruled rule must not shift its threshold.

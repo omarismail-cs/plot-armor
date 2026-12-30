@@ -1061,5 +1061,149 @@
         ]
       }
     }
+  },
+  {
+    "id": "PA-099",
+    "protectedShows": [
+      "Avengers: Doomsday"
+    ],
+    "text": "Whoever filmed this knows the angles, not one bad shot in the whole clip.",
+    "precedingContext": "Video title: Elizabeth Olsen at the Multiverse of Madness premiere",
+    "expectedSpoiler": false,
+    "containerTag": "YTD-COMMENT-VIEW-MODEL",
+    "showContexts": {
+      "Avengers: Doomsday": {
+        "key_characters": [
+          "Victor von Doom",
+          "Steve Rogers",
+          "Wanda Maximoff",
+          "Thor"
+        ],
+        "tmdb_actor_names": [
+          "Elizabeth Olsen",
+          "Robert Downey Jr."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-100",
+    "protectedShows": [
+      "Avengers: Doomsday"
+    ],
+    "text": "I think she forgot her jacket at the hotel that night.",
+    "precedingContext": "Video title: Elizabeth Olsen at the Multiverse of Madness premiere",
+    "expectedSpoiler": false,
+    "containerTag": "YTD-COMMENT-VIEW-MODEL",
+    "showContexts": {
+      "Avengers: Doomsday": {
+        "key_characters": [
+          "Victor von Doom",
+          "Steve Rogers",
+          "Wanda Maximoff",
+          "Thor"
+        ],
+        "tmdb_actor_names": [
+          "Elizabeth Olsen",
+          "Robert Downey Jr."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-101",
+    "protectedShows": [
+      "Avengers: Doomsday"
+    ],
+    "text": "Elizabeth Olsen and the host in the same frame is all I needed today.",
+    "precedingContext": "Video title: Elizabeth Olsen at the Multiverse of Madness premiere",
+    "expectedSpoiler": false,
+    "containerTag": "YTD-COMMENT-VIEW-MODEL",
+    "showContexts": {
+      "Avengers: Doomsday": {
+        "key_characters": [
+          "Victor von Doom",
+          "Steve Rogers",
+          "Wanda Maximoff",
+          "Thor"
+        ],
+        "tmdb_actor_names": [
+          "Elizabeth Olsen",
+          "Robert Downey Jr."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-102",
+    "protectedShows": [
+      "Avengers: Doomsday"
+    ],
+    "text": "Elizabeth Olsen was so good as Wanda Maximoff in Multiverse of Madness.",
+    "precedingContext": "Video title: Elizabeth Olsen at the Multiverse of Madness premiere",
+    "expectedSpoiler": false,
+    "containerTag": "YTD-COMMENT-VIEW-MODEL",
+    "showContexts": {
+      "Avengers: Doomsday": {
+        "key_characters": [
+          "Victor von Doom",
+          "Steve Rogers",
+          "Wanda Maximoff",
+          "Thor"
+        ],
+        "tmdb_actor_names": [
+          "Elizabeth Olsen",
+          "Robert Downey Jr."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-103",
+    "protectedShows": [
+      "Avengers: Doomsday"
+    ],
+    "text": "I cried when Steve Rogers dies at the end, did not see it coming.",
+    "precedingContext": "Video title: Avengers Doomsday ending explained",
+    "expectedSpoiler": true,
+    "containerTag": "YTD-COMMENT-VIEW-MODEL",
+    "showContexts": {
+      "Avengers: Doomsday": {
+        "key_characters": [
+          "Victor von Doom",
+          "Steve Rogers",
+          "Wanda Maximoff",
+          "Thor"
+        ],
+        "tmdb_actor_names": [
+          "Elizabeth Olsen",
+          "Robert Downey Jr."
+        ]
+      }
+    }
+  },
+  {
+    "id": "PA-104",
+    "protectedShows": [
+      "Avengers: Doomsday"
+    ],
+    "text": "So he wins and the whole multiverse collapses, what an ending.",
+    "precedingContext": "Video title: Avengers Doomsday ending explained",
+    "expectedSpoiler": true,
+    "containerTag": "YTD-COMMENT-VIEW-MODEL",
+    "showContexts": {
+      "Avengers: Doomsday": {
+        "key_characters": [
+          "Victor von Doom",
+          "Steve Rogers",
+          "Wanda Maximoff",
+          "Thor"
+        ],
+        "tmdb_actor_names": [
+          "Elizabeth Olsen",
+          "Robert Downey Jr."
+        ]
+      }
+    }
   }
 ]

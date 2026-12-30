@@ -32,7 +32,7 @@ Current detector: `DETECTOR_VERSION` in `background/rules.js` (cache keys includ
 - **Name words** that are also ordinary words (`ORDINARY_NAME_WORDS`: "will", "security") count only when capitalised, otherwise *Stranger Things* sends every "will" to the LLM.
 - **Three-letter names and nicknames** (`mentionsShortName`: "Jon", "Gus") must be capitalised and not followed by another surname ("Tom Brady"). They only send the text to the LLM and are never evidence for a hard-block. Nicknames come from one extra AI call per title (`learnNicknames`); titles added earlier get theirs in the background.
 - Character and actor names also match word by word. **Titles match as whole phrases** (`matchTitle`), so "last" is not a hit for *The Last of Us*; short forms (`Last of Us`, `Daredevil`, a part before a colon, a long subtitle, no sequel number) count too, but only send the text to the LLM: they are never evidence for a hard-block.
-- Scan uses **main text + optional preceding context** so pronoun-only lines can inherit names from the line before.
+- Scan uses **main text + optional preceding context** so pronoun-only lines can inherit names from the line before. On YouTube the preceding context is the video title. It only decides what a post may be **about**: a hard-block and the risk score count names in the main text alone, otherwise an actor in a video title turns every comment with "shot" or "forgot" into a spoiler. Such comments go to the LLM.
 - Hard-allow rules must match the **main text**. The preceding text can only veto them, so a neighbouring comment cannot mark a post as safe.
 - **Death victims** are derived from the story graph's `character_deaths` sentences (`getDeathVictims`). An explicit statement that a victim dies (`Ray Nadeem is executed`, `the death of X`, `Y kills X`) **hard-blocks** as `deterministic-named-death` with no LLM call, before any hard-allow rule runs. A one-word name (`Logan`) is too ambiguous for that, so it skips the hard-allow and hard-block rules and goes to the LLM instead; hedged phrasing (`if X dies`, `almost killed`) does not. A victim merely named near looser death wording raises the risk score and stops the review / casting / low-risk-section hard-allows, so that text goes to the LLM. Figurative `kills it` / `killing it` is ignored as a death or plot cue.
 
@@ -146,7 +146,7 @@ chrome.storage.local.set({ showContexts: {} });
 - `reportJudgeHealth` stores the reason in `chrome.storage.local` as `protectionIssue` (`no-key`, `bad-key`, `no-credit`, `unreachable`), which shows a `!` badge and a warning in the popup. `unreachable` needs three failed posts in a row (counted in storage, since the service worker restarts). The next answer or a changed key clears it.
 - A verdict with `checkFailed` is not cached. The page marks the post `data-plot-armor-check-failed` and checks it again after 5 s, 30 s, then every 2 min, or as soon as the key changes or the issue clears. `no-key`, `bad-key` and `rejected` (OpenAI refused that one request) skip the timer.
 
-## Fixture regression (98 cases)
+## Fixture regression (104 cases)
 
 Fixed inputs in `tests/fixtures.json`. A case may carry its own `showContexts` (show name → story graph) to test graph-dependent rules; those run in the command-line runner only.
 

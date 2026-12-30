@@ -1897,6 +1897,33 @@ test("a post that talks to the AI is sent with a rule that posts are data, other
   assert.deepEqual(prompts, [false, true, true, true, true, false]);
 });
 
+test("a name in the video title is no proof: the AI decides about the comment", async () => {
+  let asked = 0;
+  const graph = { key_characters: ["Steve Rogers", "Wanda Maximoff"], tmdb_actor_names: ["Elizabeth Olsen"] };
+  const bg = loadBackground({
+    local: { showContexts: { "Avengers: Doomsday": graph } },
+    openAi: async () => ((asked += 1), notSpoiler()),
+  });
+  const check = (text, title) =>
+    bg.handleSemanticCheck(text, "", "", "YTD-COMMENT-VIEW-MODEL", `Video title: ${title}`, ["Avengers: Doomsday"]);
+  const premiere = "Elizabeth Olsen at the Multiverse of Madness premiere";
+  const harmless = [
+    "Whoever filmed this knows the angles, not one bad shot in the clip.",
+    "I think she forgot her jacket at the hotel that night.",
+    "Elizabeth Olsen and the host in the same frame is all I needed.",
+    "Elizabeth Olsen was so good as Wanda Maximoff in Multiverse of Madness.",
+  ];
+  for (const text of harmless) assert.equal((await check(text, premiere)).isSpoiler, false, text);
+  assert.equal(asked, harmless.length);
+
+  // The comment's own words are still enough, without the AI.
+  const own = await check("I cried when Steve Rogers dies at the end.", "Avengers: Doomsday ending explained");
+  assert.equal(own.source, "tier1-hard-block");
+  // "Framed" as a plot word still counts.
+  assert.equal((await check("Steve Rogers is framed for the attack.", premiere)).source, "tier1-hard-block");
+  assert.equal(asked, harmless.length);
+});
+
 test("a sent report leaves out the private parts of the page address", async () => {
   const sent = [];
   const bg = loadBackground({
