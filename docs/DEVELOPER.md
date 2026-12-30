@@ -47,6 +47,8 @@ High-signal patterns can short-circuit to blur or hard-allow (e.g. relationship 
 - **Title-specific:** the judge must name the title the event happens in (`eventTitle`, `happensInThisTitle`) before its verdict; a spoiler for a different title, same franchise or not, is discarded for this shield.
 - **Blind escalation is limited:** text that only says "spoiler" and matches no names is sent to the judge only for shields that have no cast list. A shield with a cast list and zero hits is skipped, because the judge tends to pin any untitled twist on whatever title it is asked about.
 - Judge failures log a **normalized error payload** (not opaque `[object Object]`).
+- **Reddit threads:** a comment is checked with its thread title (`Post title: …`, from `getRedditThreadTitle`) in front of the preceding text, because comments rarely name the show. The title can bring a comment to the judge, but does not count as evidence for a hard-block, and words like "reportedly" or "spoilers" in it do not escalate the comments below. In a thread that names a protected title, nearly every comment costs one AI check.
+- A title on its own counts as one piece of evidence. A hard-block on a major cue needs a second one, such as a character's name: "the night of" is also an everyday phrase.
 - With multiple matching titles, each gets its own LLM call, **two at a time**, starting with the title that has the most matching words. The first confident hit hides the post without waiting for the rest. After a failed check, titles are asked one at a time until the AI answers again. One combined question for all titles was tested and dropped: it halved the calls but missed spoilers that do not name their title.
 
 ### Verdict cache
@@ -140,7 +142,7 @@ chrome.storage.local.set({ showContexts: {} });
 - `reportJudgeHealth` stores the reason in `chrome.storage.local` as `protectionIssue` (`no-key`, `bad-key`, `no-credit`, `unreachable`), which shows a `!` badge and a warning in the popup. `unreachable` needs three failed posts in a row (counted in storage, since the service worker restarts). The next answer or a changed key clears it.
 - A verdict with `checkFailed` is not cached. The page marks the post `data-plot-armor-check-failed` and checks it again after 5 s, 30 s, then every 2 min, or as soon as the key changes or the issue clears. `no-key`, `bad-key` and `rejected` (OpenAI refused that one request) skip the timer.
 
-## Fixture regression (90 cases)
+## Fixture regression (96 cases)
 
 Fixed inputs in `tests/fixtures.json`. A case may carry its own `showContexts` (show name → story graph) to test graph-dependent rules; those run in the command-line runner only.
 

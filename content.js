@@ -1879,7 +1879,22 @@ function getYouTubeWatchTitle(container) {
   return collapseWhitespace(page?.querySelector(`${YOUTUBE_WATCH_TITLE_SELECTOR} h1`)?.textContent);
 }
 
+/** The title of the Reddit thread a comment is in. Feeds and posts have none. */
+function getRedditThreadTitle(container) {
+  const postId = location.pathname.match(/\/comments\/(\w+)/)?.[1];
+  if (!postId || !isRedditCommentContainer(container)) return "";
+  const post = document.getElementById(`t3_${postId}`);
+  return collapseWhitespace(post?.getAttribute("post-title") || document.querySelector("h1")?.textContent);
+}
+
+/** What a comment is a reply to, for words like "she". On Reddit the thread title comes first. */
 function getPrecedingContext(container) {
+  const threadTitle = isRedditHost() ? getRedditThreadTitle(container) : "";
+  const context = getNearbyContext(container);
+  return threadTitle ? `Post title: ${threadTitle.slice(0, 230)}\n${context}`.trim() : context;
+}
+
+function getNearbyContext(container) {
   if (isYouTubeHost()) {
     // "I can't believe she did that" only makes sense next to the video it is about.
     const title = getYouTubeWatchTitle(container);
@@ -2022,7 +2037,9 @@ async function evaluateContainer(container) {
   delete logical.dataset.paTextHydrationAttempts;
 
   const analysisText = textToAnalyze.slice(0, MAX_ANALYZE_CHARS);
-  const sectionHint = isXHost() || isYouTubeHost() ? "" : getSectionHint(logical);
+  // In a Reddit thread the nearest heading is the thread title, which is not a section like "Reviews".
+  const isInThread = isRedditHost() && Boolean(getRedditThreadTitle(logical));
+  const sectionHint = isXHost() || isYouTubeHost() || isInThread ? "" : getSectionHint(logical);
   const precedingContext = getPrecedingContext(logical);
   const evalKeyVersion = openAiKeyVersion;
   const checkKey = `${evalKeyVersion}:${evalShieldListVersion}:${evalGeneration}:${precedingContext}:${analysisText}`;

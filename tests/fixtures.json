@@ -970,5 +970,65 @@
         ]
       }
     }
+  },
+  {
+    "id": "PA-091",
+    "protectedShows": [
+      "The Night Of"
+    ],
+    "text": "Did you see the back gate was still open after she put the cat outside? The killer could have come in that way.",
+    "precedingContext": "Post title: The Night Of (Series Premiere Discussion)",
+    "expectedSpoiler": true,
+    "containerTag": "SHREDDIT-COMMENT"
+  },
+  {
+    "id": "PA-092",
+    "protectedShows": [
+      "The Night Of"
+    ],
+    "text": "That moment at the station when they pat him down and find the knife, my stomach dropped.",
+    "precedingContext": "Post title: The Night Of (Series Premiere Discussion)",
+    "expectedSpoiler": true,
+    "containerTag": "SHREDDIT-COMMENT"
+  },
+  {
+    "id": "PA-093",
+    "protectedShows": [
+      "The Night Of"
+    ],
+    "text": "Is this one weekly or can I stream the whole thing already? I'm in Canada.",
+    "precedingContext": "Post title: The Night Of (Series Premiere Discussion)",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT"
+  },
+  {
+    "id": "PA-094",
+    "protectedShows": [
+      "The Night Of"
+    ],
+    "text": "The Night Of comes from Richard Price and Steven Zaillian. James Gandolfini shot the pilot, and after his death the part went to John Turturro.",
+    "precedingContext": "Post title: The Night Of (Series Premiere Discussion)",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT"
+  },
+  {
+    "id": "PA-095",
+    "protectedShows": [
+      "The Night Of"
+    ],
+    "text": "The night of the wedding my uncle got into a fight and somebody's phone was shot out of a cannon.",
+    "precedingContext": "Post title: Worst wedding stories?",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT"
+  },
+  {
+    "id": "PA-096",
+    "protectedShows": [
+      "The Night Of"
+    ],
+    "text": "No idea how anyone affords rent there anymore, it doubled in three years.",
+    "precedingContext": "Post title: City council reportedly plans to change parking rules",
+    "expectedSpoiler": false,
+    "containerTag": "SHREDDIT-COMMENT"
   }
 ]

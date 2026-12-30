@@ -42,7 +42,7 @@ const WIKIPEDIA_RETRIES = 2;
 const WIKIPEDIA_PAGES_AT_ONCE = 5;
 const SPOILER_CONFIDENCE_THRESHOLD = 0.58;
 const MIN_CONFIDENCE_FLOOR = 0.4;
-const DETECTOR_VERSION = "v15.20";
+const DETECTOR_VERSION = "v15.21";
 
 // --- Reports from the buttons on posts ---
 // Always saved here first. Copies go to Supabase when .env has its address, and wait here while it is down.
@@ -2220,7 +2220,7 @@ function matchTitle(text, showName) {
     (isUsable(joined(phrase)) && joinedText.includes(joined(phrase)));
 
   if (title && spacedText.includes(spaced(title)) && isUsable(spaced(title))) {
-    return { isMentioned: true, terms: title.includes(" ") ? [title, ...distinctiveTokens(title)] : [title] };
+    return { isMentioned: true, terms: [title] };
   }
 
   const withoutSequel = (value) => value.replace(/\s+(?:part\s+\w+|(?:vol(?:ume|\.)?\s+)?\d+|i{2,3}|iv|vi{0,3}|ix|x)$/, "");
@@ -2746,6 +2746,8 @@ async function handleSemanticCheck(
     // inherit entity hits. The LLM still receives preceding separately.
     const precedingTrim = String(precedingContext || "").trim();
     const scanScope = [precedingTrim, text].filter(Boolean).join("\n\n");
+    // Words like "reportedly" in a thread's title say nothing about each comment under it.
+    const cueScope = scanScope.replace(/^Post title: .*$/m, "");
 
     const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY]);
     const showContexts = local[SHOW_CONTEXTS_KEY] || {};
@@ -2808,11 +2810,14 @@ async function handleSemanticCheck(
     if (isSafe(isFranchiseBusinessMetaContext)) return hardAllow("deterministic-franchise-business-meta");
 
     const tier1ByShow = {};
+    const isInThread = cueScope !== scanScope;
     const matchedShows = protectedShows.filter((showName) => {
       const analysis = tier1AnalyzeShow(scanScope, showContexts[showName], showName);
-      tier1ByShow[showName] = analysis;
+      // The thread's title can bring a comment to the AI, but only the comment itself can get it blocked without.
+      tier1ByShow[showName] = isInThread ? tier1AnalyzeShow(cueScope, showContexts[showName], showName) : analysis;
       return analysis.isMatch || showName === possibleDeathShow;
     });
+    const matchCount = (showName) => tier1ByShow[showName]?.matchedCount || 0;
     debugLog(`${LOG_PREFIX} SEMANTIC_CHECK tier1 result`, {
       textLength: text.length,
       protectedShows: protectedShows.length,
@@ -2835,8 +2840,8 @@ async function handleSemanticCheck(
       let escalationReason = "fixture-harness";
       let escalatedShows = protectedShows;
       if (String(containerTag || "").trim() !== "FIXTURE") {
-        const selfLabelsSpoiler = /\bspoilers?\b/i.test(scanScope);
-        const isSpeculativeLeak = SIGNAL_PATTERNS.speculativeLeak.test(scanScope);
+        const selfLabelsSpoiler = /\bspoilers?\b/i.test(cueScope);
+        const isSpeculativeLeak = SIGNAL_PATTERNS.speculativeLeak.test(cueScope);
         const futureAppearanceRumor =
           hasFutureAppearanceInText(scanScope) && protectedShowTitleInText(scanScope, protectedShows);
         if (!selfLabelsSpoiler && !isSpeculativeLeak && !futureAppearanceRumor) {
@@ -2900,7 +2905,7 @@ async function handleSemanticCheck(
         isSpoiler: true,
         confidence: 0.95,
         reason: signals.hardBlock.reason,
-        matchedShow: matchedShows[0],
+        matchedShow: [...matchedShows].sort((a, b) => matchCount(b) - matchCount(a))[0],
         source: "tier1-hard-block",
         score: signals.riskScore,
         sectionHint,
@@ -2935,7 +2940,6 @@ async function handleSemanticCheck(
     const keyVersionAtStart = keyVersion;
 
     // Two titles at a time, likeliest first: asked one by one, a post stays readable for a second per title.
-    const matchCount = (showName) => tier1ByShow[showName]?.matchedCount || 0;
     const waitingShows = [...matchedShows].sort((a, b) => matchCount(b) - matchCount(a));
     const verdicts = new Map();
     let spoiledShow = "";
