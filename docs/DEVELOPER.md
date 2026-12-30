@@ -9,7 +9,9 @@ Architecture, debugging, and regression testing. For install and everyday use, s
 | `manifest.json` | MV3 config, permissions, CSP |
 | `popup.html` / `popup.js` | Protected titles, TMDB search, toggles |
 | `options.html` / `options.js` | API key storage (`chrome.storage.local`), site switches, reports, detection metrics |
-| `background.js` | Story context, spoiler engine, API calls, cache |
+| `background.js` | Story context, AI checks, API calls, cache, reports |
+| `background/rules.js` | Spoiler rules that need no AI: matching, hard-allow, hard-block, risk score |
+| `background/text.js` | Small text and log helpers |
 | `content.js` | Page scan, blur/reveal, observers |
 | `tests/fixtures.json` | Fixed spoiler/non-spoiler cases |
 | `tests/run-fixtures.js` | Console runner for fixtures (service worker) |
@@ -18,9 +20,11 @@ Architecture, debugging, and regression testing. For install and everyday use, s
 
 **Stack:** Chrome MV3, vanilla JS, OpenAI Chat Completions, TMDB API, `chrome.storage` (sync + local), `MutationObserver` + `IntersectionObserver`.
 
-## Spoiler detection (`background.js`)
+There is no build step. `background.js` loads the files in `background/` with `importScripts`, so they all share one global scope: a name can only be declared once, and code that runs while a file loads can only use what an earlier file declared. The tests read the page script's files from `manifest.json`.
 
-Current detector: `DETECTOR_VERSION` in `background.js` (cache keys include this — bump it when rules change).
+## Spoiler detection (`background/rules.js`, `background.js`)
+
+Current detector: `DETECTOR_VERSION` in `background/rules.js` (cache keys include this — bump it when rules change).
 
 ### Tier 1 — local / story graph
 
@@ -152,7 +156,7 @@ Fixed inputs in `tests/fixtures.json`. A case may carry its own `showContexts` (
 node tests/run-fixtures-cli.js
 ```
 
-Runs `background.js` in a sandbox with a stubbed `chrome` API. Offline by default: only cases the deterministic tiers resolve are scored, the rest are listed as needing the LLM, and no OpenAI quota is used. Exits non-zero on any failure.
+Runs `background.js` and the files it loads in a sandbox with a stubbed `chrome` API. Offline by default: only cases the deterministic tiers resolve are scored, the rest are listed as needing the LLM, and no OpenAI quota is used. Exits non-zero on any failure.
 
 ```bash
 node tests/run-fixtures-cli.js --live

@@ -3,7 +3,7 @@
  *
  *   node --test tests/protection.test.js
  *
- * Loads background.js and content.js into sandboxes with stubbed browser APIs. No network, no API quota.
+ * Loads background.js (with the files it imports) and the page script into sandboxes with stubbed browser APIs. No network, no API quota.
  */
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -12,6 +12,8 @@ const path = require("path");
 const vm = require("vm");
 
 const readSource = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
+const readManifest = () => JSON.parse(readSource("manifest.json"));
+const runFile = (sandbox, file) => vm.runInContext(readSource(file), sandbox, { filename: file });
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const quietConsole = { log() {}, info() {}, warn() {}, error() {} };
 
@@ -148,7 +150,10 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
           const tab = tabs.find(({ id }) => id === target.tabId);
           if (tab.refuses) throw new Error("Cannot access this page");
           if (tab.hangs) return new Promise(() => {});
-          if (files) injected.push(tab.id);
+          if (files) {
+            assert.deepEqual([...files], readManifest().content_scripts[0].js, "a page needs every file, in order");
+            injected.push(tab.id);
+          }
           return [{ result: Boolean(tab.isLoaded) }];
         },
       },
@@ -157,12 +162,14 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
         query: async ({ url }) =>
           tabs.filter((tab) => url.some((pattern) => /^https?:\/\/\*\/\*$/.test(pattern) || (tab.host && pattern.includes(tab.host)))),
       },
-      runtime: { getManifest: () => JSON.parse(readSource("manifest.json")), onMessage: { addListener: (fn) => (onMessage = fn) }, onStartup: { addListener() {} }, onInstalled: { addListener: () => (startsOnUpdate = true) }, getURL: (file) => EXTENSION_URL + file, getPlatformInfo: async () => ({}) },
+      runtime: { getManifest: readManifest, onMessage: { addListener: (fn) => (onMessage = fn) }, onStartup: { addListener() {} }, onInstalled: { addListener: () => (startsOnUpdate = true) }, getURL: (file) => EXTENSION_URL + file, getPlatformInfo: async () => ({}) },
     },
   };
   vm.createContext(sandbox);
   vm.runInContext("{ const now = Date.now; globalThis.skippedMs = 0; Date.now = () => now() + skippedMs; }", sandbox);
-  vm.runInContext(`${readSource("background.js")};globalThis.api = { handleShowAdded, handleShowRemoved, handleSemanticCheck, findPlotSection, fetchWikipediaPlots };`, sandbox);
+  sandbox.importScripts = (...files) => files.forEach((file) => runFile(sandbox, file));
+  runFile(sandbox, readManifest().background.service_worker);
+  vm.runInContext(`globalThis.api = { handleShowAdded, handleShowRemoved, handleSemanticCheck, findPlotSection, fetchWikipediaPlots };`, sandbox);
   return {
     ...sandbox.api,
     local,
@@ -1584,7 +1591,8 @@ function loadPage(count, host = "news.example", sitesOff = [], { breakChannel = 
     },
   };
   vm.createContext(sandbox);
-  vm.runInContext(`${readSource("content.js")};globalThis.api = { enqueueEvaluation, visibleContainers, revealContainer, wasPlotArmorUserRevealed, isXHost, isYouTubeHost, isOff: () => observersStopped };`, sandbox);
+  readManifest().content_scripts[0].js.forEach((file) => runFile(sandbox, file));
+  vm.runInContext(`globalThis.api = { enqueueEvaluation, visibleContainers, revealContainer, wasPlotArmorUserRevealed, isXHost, isYouTubeHost, isOff: () => observersStopped };`, sandbox);
   posts.forEach((post) => {
     post.setAttribute("data-plot-armor-visible", "1");
     sandbox.api.visibleContainers.add(post);
@@ -1929,7 +1937,7 @@ test("other sites get the page script only while the user allows them", async ()
   assert.deepEqual([...otherSites.injected], [1, 4], "open pages start too, but not AI chats or the main sites");
   assert.deepEqual([...bg.session.sitesOff], []);
   const { excludeMatches, js } = otherSites.scripts[0];
-  assert.deepEqual([...js], ["content.js"]);
+  assert.deepEqual([...js], readManifest().content_scripts[0].js);
   for (const pattern of ["*://*.reddit.com/*", "*://*.x.com/*", "*://www.youtube.com/*", "*://*.claude.ai/*"])
     assert.ok(excludeMatches.includes(pattern), `${pattern} is left to its own switch`);
 

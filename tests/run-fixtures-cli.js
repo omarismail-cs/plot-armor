@@ -98,12 +98,10 @@ function loadBackground() {
     },
   };
   vm.createContext(sandbox);
-  vm.runInContext(
-    `${fs.readFileSync(path.join(ROOT, "background.js"), "utf8")}
-    ;globalThis.__plotArmor = { handleSemanticCheck, getMetricsSummary, DETECTOR_VERSION };`,
-    sandbox,
-    { filename: "background.js" }
-  );
+  const runFile = (file) => vm.runInContext(fs.readFileSync(path.join(ROOT, file), "utf8"), sandbox, { filename: file });
+  sandbox.importScripts = (...files) => files.forEach(runFile);
+  runFile("background.js");
+  vm.runInContext("globalThis.__plotArmor = { handleSemanticCheck, getMetricsSummary, DETECTOR_VERSION };", sandbox);
   return {
     ...sandbox.__plotArmor,
     setShowContexts(showContexts) {
