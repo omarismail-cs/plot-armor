@@ -201,8 +201,9 @@ function buildReportItem(report) {
   }
   const time = document.createElement("span");
   time.textContent = formatReportTime(report.timestamp);
-  details.append(
-    time,
+  const actions = document.createElement("div");
+  actions.className = "row actions";
+  actions.append(
     textButton("Copy", async (button) => {
       const isCopied = await navigator.clipboard.writeText(JSON.stringify(report, null, 2)).then(
         () => true,
@@ -215,6 +216,7 @@ function buildReportItem(report) {
     }),
     textButton("Delete", () => deleteReports([report]))
   );
+  details.append(time, actions);
 
   item.append(text, details);
   return item;

@@ -23,7 +23,9 @@
         --muted-foreground: #a08d7a;
         --primary: #ff9e3d;
         --danger: #ff5e7e;
-        --radius: 8px;
+        --radius: 6px;
+        /* For things inside another rounded box. */
+        --radius-inner: 4px;
         --font-sans: "Satoshi", system-ui, -apple-system, "Segoe UI", sans-serif;
         --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
         --ease: cubic-bezier(0.2, 0.8, 0.3, 1);
@@ -94,13 +96,15 @@
       .header {
         display: flex;
         align-items: center;
-        gap: 9px;
-        padding: 14px 12px 12px 16px;
+        gap: 12px;
+        padding: 12px 12px 12px 16px;
       }
 
       .header img {
         width: 26px;
         height: 26px;
+        /* The picture has empty space around the logo. */
+        margin: 0 -5px;
         mix-blend-mode: screen;
       }
 
@@ -119,7 +123,7 @@
         width: 32px;
         height: 32px;
         padding: 0;
-        border-radius: 8px;
+        border-radius: var(--radius);
         color: var(--muted-foreground);
         transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
       }
@@ -131,13 +135,13 @@
 
       .search {
         position: relative;
-        margin: 14px 16px;
+        margin: 12px 16px;
       }
 
       .search-prompt {
         position: absolute;
         top: 9px;
-        left: 13px;
+        left: 12px;
         font-family: var(--font-mono);
         color: var(--primary);
         pointer-events: none;
@@ -146,7 +150,7 @@
       #showInput {
         width: 100%;
         height: 40px;
-        padding: 0 12px 0 30px;
+        padding: 0 12px 0 28px;
         border: 1px solid var(--border);
         border-radius: var(--radius);
         background: var(--surface);
@@ -181,9 +185,9 @@
       .suggestion-item {
         display: flex;
         align-items: center;
-        gap: 11px;
-        padding: 6px 8px;
-        border-radius: 7px;
+        gap: 12px;
+        padding: 8px;
+        border-radius: var(--radius-inner);
         cursor: pointer;
       }
 
@@ -196,7 +200,7 @@
       }
 
       .suggestion-note {
-        padding: 10px 8px;
+        padding: 12px 8px;
         color: var(--muted-foreground);
       }
 
@@ -206,7 +210,7 @@
         width: 36px;
         height: 54px;
         object-fit: cover;
-        border-radius: 6px;
+        border-radius: var(--radius-inner);
         background: var(--surface-hover);
         transition: opacity var(--dur) var(--ease), filter var(--dur) var(--ease);
       }
@@ -226,15 +230,15 @@
       }
 
       .protection-warning {
-        margin: 0 16px 14px;
-        padding: 11px 12px;
+        margin: 0 16px 12px;
+        padding: 12px;
         border-radius: var(--radius);
         background: color-mix(in srgb, var(--danger) 14%, var(--background));
         font-size: 13px;
       }
 
       .protection-warning p {
-        margin: 0 0 6px;
+        margin: 0 0 4px;
       }
 
       .site-note {
@@ -270,7 +274,7 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 9px 16px;
+        padding: 8px 16px;
         border-top: 1px solid var(--border);
         font-size: 13px;
         color: var(--muted-foreground);
@@ -278,7 +282,16 @@
 
       .list-actions {
         display: flex;
-        gap: 14px;
+        gap: 16px;
+      }
+
+      /* Grey, so the switches stand out. */
+      .list-actions .text-btn:not(:hover) {
+        color: var(--muted-foreground);
+      }
+
+      .list-actions .text-btn:hover {
+        color: var(--foreground);
       }
 
       .list-actions .text-btn:disabled {
@@ -291,7 +304,7 @@
       .scroll-area {
         min-height: 150px;
         max-height: 384px;
-        padding: 0 8px 10px;
+        padding: 0 8px 8px;
         overflow-y: auto;
         scrollbar-width: thin;
         scrollbar-color: var(--border) transparent;
@@ -305,7 +318,7 @@
       /* The empty screen is a clapperboard with the message written on it. */
       #emptyState {
         width: 288px;
-        margin: 54px auto 22px;
+        margin: 52px auto 24px;
         filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.45));
       }
 
@@ -336,7 +349,7 @@
         padding: 0 16px 16px;
         border: 1px solid #3d3129;
         border-top: 0;
-        border-radius: 0 0 10px 10px;
+        border-radius: 0 0 var(--radius) var(--radius);
         background: linear-gradient(#211a16, #1a1411);
         color: var(--muted-foreground);
         font-size: 13px;
@@ -344,14 +357,14 @@
 
       .slate-fields {
         display: flex;
-        margin: 0 -16px 14px;
+        margin: 0 -16px 12px;
         border-bottom: 1px solid #3d3129;
-        font: 500 11px/1 var(--font-mono);
+        font: 500 12px/1 var(--font-mono);
       }
 
       .slate-fields span {
         flex: 1;
-        padding: 10px 0 10px 16px;
+        padding: 12px 0 12px 16px;
       }
 
       .slate-fields span + span {
@@ -359,7 +372,7 @@
       }
 
       .slate-fields b {
-        margin-left: 5px;
+        margin-left: 6px;
         font-weight: 500;
         color: var(--primary);
       }
@@ -367,7 +380,7 @@
       #emptyState strong {
         display: block;
         margin-bottom: 4px;
-        font-size: 15px;
+        font-size: 14px;
         color: var(--foreground);
       }
 
@@ -382,7 +395,7 @@
         isolation: isolate;
         display: flex;
         align-items: center;
-        gap: 14px;
+        gap: 12px;
         padding: 10px 8px 10px 20px;
         border-radius: var(--radius);
       }
@@ -402,8 +415,8 @@
 
       .media-row::before {
         left: 8px;
-        top: 11px;
-        bottom: 11px;
+        top: 10px;
+        bottom: 10px;
         width: 4px;
         border-radius: 999px;
         background: linear-gradient(#ffc857 20%, #ff9e3d 0 40%, #ff7a4d 0 60%, #ff5e7e 0 80%, #d94f6c 0);
@@ -494,7 +507,7 @@
         height: 22px;
         margin: 0;
         border: 1px solid #6f5f51;
-        border-radius: 5px;
+        border-radius: var(--radius);
         background: var(--background);
         cursor: pointer;
         transition: background var(--dur) ease, border-color var(--dur) ease;
@@ -534,8 +547,8 @@
 
       .delete-btn {
         width: 26px;
-        margin-left: -8px;
-        opacity: 0.55;
+        margin-left: -6px;
+        opacity: 0.75;
       }
 
       .delete-btn:hover,
