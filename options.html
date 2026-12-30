@@ -23,7 +23,7 @@
         --muted-foreground: #a08d7a;
         --primary: #ff9e3d;
         --danger: #ff5e7e;
-        --radius: 5px;
+        --radius: 6px;
         --font-sans: "Satoshi", system-ui, -apple-system, "Segoe UI", sans-serif;
         --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
       }
@@ -40,7 +40,7 @@
         margin: 0;
         background: var(--background);
         color: var(--foreground);
-        font: 500 15px/1.5 var(--font-sans);
+        font: 500 14px/1.5 var(--font-sans);
       }
 
       /* Old-screen look: a warm glow with scanlines, behind the text so it stays sharp. */
@@ -67,31 +67,33 @@
         border-radius: 999px;
         background: linear-gradient(90deg, #ffc857 20%, #ff9e3d 0 40%, #ff7a4d 0 60%, #ff5e7e 0 80%, #d94f6c 0);
         opacity: 0.85;
-        margin-top: 18px;
+        margin-top: 16px;
         box-shadow: 0 1px 14px -2px rgba(255, 158, 61, 0.5);
       }
 
       main {
         max-width: 1120px;
         margin: 0 auto;
-        padding: 44px 28px 64px;
+        padding: 48px 24px 64px;
       }
 
       header {
         display: flex;
         align-items: center;
-        gap: 13px;
+        gap: 16px;
       }
 
       header img {
         width: 36px;
         height: 36px;
+        /* The picture has empty space around the logo. */
+        margin: 0 -7px;
         mix-blend-mode: screen;
       }
 
       h1 {
         margin: 0;
-        font-size: 27px;
+        font-size: 28px;
         letter-spacing: -0.025em;
       }
 
@@ -99,7 +101,7 @@
       .columns {
         display: grid;
         grid-template-columns: minmax(0, 4fr) minmax(0, 6fr);
-        margin-top: 34px;
+        margin-top: 32px;
       }
 
       .column {
@@ -107,15 +109,15 @@
         display: grid;
         grid-template-columns: minmax(0, 1fr);
         align-content: start;
-        gap: 44px;
+        gap: 40px;
       }
 
       .column:first-child {
-        padding-right: 44px;
+        padding-right: 40px;
       }
 
       .column + .column {
-        padding-left: 44px;
+        padding-left: 40px;
         border-left: 1px solid var(--border);
       }
 
@@ -136,8 +138,8 @@
       }
 
       h2 {
-        margin: 0 0 2px;
-        font-size: 19px;
+        margin: 0 0 4px;
+        font-size: 20px;
         letter-spacing: -0.01em;
       }
 
@@ -154,7 +156,7 @@
 
       label {
         display: block;
-        margin: 16px 0 6px;
+        margin: 16px 0 8px;
         font-size: 14px;
         font-weight: 600;
       }
@@ -164,7 +166,6 @@
         align-items: baseline;
         justify-content: space-between;
         gap: 12px;
-        font-size: 13px;
       }
 
       .label-row a {
@@ -173,7 +174,7 @@
 
       input {
         width: 100%;
-        height: 42px;
+        height: 40px;
         padding: 0 12px;
         border: 1px solid var(--border);
         border-radius: var(--radius);
@@ -193,7 +194,7 @@
       }
 
       button {
-        height: 38px;
+        height: 40px;
         padding: 0 16px;
         border: 0;
         border-radius: var(--radius);
@@ -236,7 +237,6 @@
         height: auto;
         padding: 2px 0;
         background: none;
-        font-size: 13px;
         color: var(--muted-foreground);
       }
 
@@ -251,11 +251,11 @@
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 8px 10px;
+        gap: 8px 12px;
       }
 
       .form-actions {
-        margin-top: 18px;
+        margin-top: 16px;
       }
 
       #clearBtn {
@@ -279,11 +279,11 @@
       .site {
         display: flex;
         align-items: center;
-        gap: 14px;
-        min-height: 50px;
+        gap: 12px;
+        min-height: 48px;
         margin: 0;
         padding: 12px 0;
-        font-size: 15px;
+        font-size: 16px;
         cursor: pointer;
       }
 
@@ -313,7 +313,7 @@
 
       .site-name small {
         display: block;
-        font-size: 13px;
+        font-size: 14px;
         font-weight: 500;
         color: var(--muted-foreground);
       }
@@ -327,7 +327,7 @@
         margin: 0;
         padding: 0;
         border-color: #6f5f51;
-        border-radius: 5px;
+        border-radius: var(--radius);
         background: var(--background);
         cursor: pointer;
         transition: background 160ms ease, border-color 160ms ease;
@@ -337,7 +337,7 @@
         content: "";
         position: absolute;
         inset: 3px auto 3px 3px;
-        width: 15px;
+        width: 14px;
         border-radius: 3px;
         background: #7d6d5e;
         transition: transform 160ms ease, background 160ms ease;
@@ -350,7 +350,7 @@
 
       .switch:checked::before {
         background: var(--primary);
-        transform: translateX(17px);
+        transform: translateX(18px);
       }
 
       .switch:focus-visible {
@@ -371,7 +371,7 @@
         flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
-        gap: 0 22px;
+        gap: 0 24px;
         border-bottom: 1px solid var(--border);
       }
 
@@ -382,11 +382,11 @@
       .tabs {
         display: flex;
         flex-wrap: wrap;
-        gap: 0 22px;
+        gap: 0 24px;
       }
 
       /* No room for the tabs and buttons side by side: the line stays under the tabs. */
-      @container (max-width: 575px) {
+      @container (max-width: 599px) {
         .tabs-row {
           display: block;
           border-bottom: 0;
@@ -403,7 +403,7 @@
         border-radius: 0;
         background: none;
         color: var(--muted-foreground);
-        font-size: 15px;
+        font-size: 16px;
       }
 
       @container (max-width: 320px) {
@@ -480,10 +480,15 @@
       }
 
       .report-details {
-        margin-top: 6px;
-        font: 500 13px/1.4 var(--font-sans);
+        margin-top: 8px;
+        font: 500 14px/1.4 var(--font-sans);
         overflow-wrap: anywhere;
         color: var(--muted-foreground);
+      }
+
+      /* At the end of the row, away from the link and the date. */
+      .report-details .actions {
+        margin-left: auto;
       }
 
       .report-details strong {
@@ -497,8 +502,9 @@
       .stats div {
         display: flex;
         align-items: baseline;
-        gap: 10px;
-        padding: 7px 0;
+        font-size: 16px;
+        gap: 12px;
+        padding: 8px 0;
       }
 
       /* Dots leading from the name to the number, like a receipt. */
@@ -513,13 +519,13 @@
       .stats dd {
         order: 2;
         margin: 0;
-        font: 500 17px/1.25 var(--font-mono);
+        font: 500 16px/1.25 var(--font-mono);
         color: var(--primary);
         font-variant-numeric: tabular-nums;
       }
 
       details {
-        margin: 14px 0 12px;
+        margin: 16px 0 12px;
         font-size: 14px;
       }
 
@@ -531,8 +537,8 @@
 
       pre {
         overflow-x: auto;
-        margin: 10px 0 0;
-        padding: 14px;
+        margin: 12px 0 0;
+        padding: 12px;
         border-radius: var(--radius);
         background: var(--surface);
         font: 12px/1.6 var(--font-mono);
