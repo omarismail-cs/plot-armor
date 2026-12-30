@@ -1924,6 +1924,56 @@ test("a name in the video title is no proof: the AI decides about the comment", 
   assert.equal(asked, harmless.length);
 });
 
+test("a possible spoiler about names in the line before goes to the AI, also under a harmless heading", async () => {
+  let asked = 0;
+  const bg = loadBackground({
+    local: {
+      showContexts: {
+        Daredevil: { key_characters: ["Matt Murdock", "Wilson Fisk"] },
+        "Avengers: Doomsday": { key_characters: ["Victor von Doom", "Wanda Maximoff"], tmdb_actor_names: ["Elizabeth Olsen"] },
+      },
+    },
+    openAi: async () => ((asked += 1), openAiReply({ isSpoiler: true, confidence: 0.9 })),
+  });
+  const before = "Critics praised how Matt Murdock and Wilson Fisk were written throughout the season.";
+  const pronounOnly = [
+    ["He betrays him in the finale and leaves him imprisoned.", "Reception"],
+    ["He dies in the finale, shocking audiences.", "Production"],
+    ["The moment Matt betrays everyone in the finale shocked readers.", "Reviews"],
+  ];
+  for (const [text, heading] of pronounOnly) {
+    const verdict = await bg.handleSemanticCheck(text, "", heading, "P", before, ["Daredevil"]);
+    assert.equal(verdict.isSpoiler, true, text);
+  }
+  assert.equal(asked, pronounOnly.length);
+
+  // The label names the title the post itself is about, not the one in the video title.
+  const video = "Video title: Elizabeth Olsen talks Wanda Maximoff and Victor von Doom";
+  const shows = ["Avengers: Doomsday", "Daredevil"];
+  const verdict = await bg.handleSemanticCheck("Matt Murdock betrays everyone in the finale.", "", "", "P", video, shows);
+  assert.equal(verdict.source, "tier1-hard-block");
+  assert.equal(verdict.matchedShow, "Daredevil");
+});
+
+test("framing someone is a plot word, the frame of a picture is not", async () => {
+  let asked = 0;
+  const bg = loadBackground({
+    local: { showContexts: { Daredevil: { key_characters: ["Matt Murdock", "Wilson Fisk"] } } },
+    openAi: async () => ((asked += 1), notSpoiler()),
+  });
+  const check = (text) => bg.handleSemanticCheck(text, "", "", "P", "", ["Daredevil"]);
+  for (const text of [
+    "The leaked video that framed Matt Murdock for the attack.",
+    "The fake clip that frames Matt Murdock for the disaster.",
+    "Wilson Fisk orchestrates the frame-up of Matt Murdock.",
+    "Wilson Fisk pulls off a frame job on Matt Murdock.",
+  ]) {
+    assert.equal((await check(text)).source, "tier1-hard-block", text);
+  }
+  assert.equal((await check("Matt Murdock and Wilson Fisk in the same  frame, love it.")).isSpoiler, false);
+  assert.equal(asked, 1);
+});
+
 test("a sent report leaves out the private parts of the page address", async () => {
   const sent = [];
   const bg = loadBackground({
