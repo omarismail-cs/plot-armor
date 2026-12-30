@@ -1002,7 +1002,25 @@ function findXActionRow(article) {
     if (cells[i].matches(counter) || cells[i].querySelector(counter)) break;
     firstIcon = cells[i];
   }
-  return { row, firstIcon };
+  return { row, firstIcon, gap: findXWideGap(cells) };
+}
+
+/** An opened post spreads its buttons out, which leaves a wide gap before the last one. In the feed there is none. */
+function findXWideGap(cells) {
+  const [previous, last] = cells.slice(-2);
+  if (!last) return null;
+  // The cell itself is wider than the icon and count in it.
+  const rights = Array.from(previous.querySelectorAll("svg"), (icon) => icon.getBoundingClientRect().right);
+  const texts = document.createTreeWalker(previous, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  while (texts.nextNode()) {
+    range.selectNodeContents(texts.currentNode);
+    rights.push(range.getBoundingClientRect().right);
+  }
+  if (!rights.length) return null;
+  const left = Math.max(...rights);
+  const right = last.getBoundingClientRect().left;
+  return right - left >= REPORT_ICON_SIZE + 16 ? { middle: (left + right) / 2, last } : null;
 }
 
 /** Text and background colours that fit the page around `near`, whatever theme it uses. */
@@ -1114,15 +1132,24 @@ function placeReportButton(container, button, { isQuiet = false } = {}) {
       floatReportButton(actions.row, button);
       button.style.top = "50%";
       button.style.marginTop = "-12px";
-      if (actions.firstIcon) {
-        const gap = actions.row.getBoundingClientRect().right - actions.firstIcon.getBoundingClientRect().left;
+      const rowRight = actions.row.getBoundingClientRect().right;
+      if (actions.gap) {
+        button.style.right = `${Math.round(rowRight - actions.gap.middle - REPORT_ICON_SIZE / 2)}px`;
+      } else if (actions.firstIcon) {
+        const gap = rowRight - actions.firstIcon.getBoundingClientRect().left;
         button.style.right = `${Math.max(0, Math.round(gap) + 6)}px`;
       }
     } else {
       button.style.margin = "-2px 4px";
       // On a phone-width window the words would push the counts into each other.
       if (actions.row.clientWidth < 440) button.classList.add("plot-armor-report-btn--tip");
-      actions.row.insertBefore(button, actions.firstIcon);
+      actions.row.insertBefore(button, actions.gap ? actions.gap.last : actions.firstIcon);
+      // The other buttons just made room for it, so the middle of the gap has moved.
+      const gap = actions.gap && findXActionRow(container).gap;
+      if (gap) {
+        const box = button.getBoundingClientRect();
+        button.style.left = `${Math.round(gap.middle - (box.left + box.right) / 2)}px`;
+      }
     }
     return;
   }
