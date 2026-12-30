@@ -2036,9 +2036,10 @@ function scheduleRecheck() {
   recheckTimer = setTimeout(recheckFailedContainers, delay);
 }
 
-/** A YouTube blur can stay on during a recheck, until there is a new answer. */
+/** A blur on YouTube or on a Reddit comment can stay on during a recheck, until there is a new answer. */
 function removeKeptBlur(container) {
-  if (isYouTubeHost() && getPlotArmorBlurSurface(container).classList.contains(BLUR_CLASS)) {
+  const canBeKept = isYouTubeHost() || (isRedditHost() && isRedditCommentContainer(container));
+  if (canBeKept && getPlotArmorBlurSurface(container).classList.contains(BLUR_CLASS)) {
     revealContainer(container, { skipReport: true });
   }
 }
@@ -2099,7 +2100,11 @@ async function evaluateContainer(container) {
 
   const analysisText = textToAnalyze.slice(0, MAX_ANALYZE_CHARS);
   const threadTitle = isRedditComment ? getRedditThreadTitle() : "";
-  if (isRedditComment) checkedThreadTitle.set(logical, threadTitle);
+  if (isRedditComment) {
+    checkedThreadTitle.set(logical, threadTitle);
+    // Checked without the title, or with another one: compare every comment when it next appears.
+    if (threadTitle !== lastThreadTitle) lastThreadTitle = "";
+  }
   // The heading nearest to a Reddit comment is the thread's title, not a section like "Reviews".
   const sectionHint = isXHost() || isYouTubeHost() || isRedditComment ? "" : getSectionHint(logical);
   const precedingContext = getPrecedingContext(logical);
@@ -2545,6 +2550,7 @@ function setupSpaNavigationListener() {
     // New view -> let the host paint its tree, then rediscover.
     setTimeout(() => {
       if (observersStopped) return;
+      if (isRedditHost()) recheckCommentsUnderNewTitle();
       discoverContainers(document);
       debounceProcessVisible();
     }, 50);
