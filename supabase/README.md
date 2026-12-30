@@ -58,7 +58,7 @@ limit 50;
 - Shared-secret header (timing-safe compare)
 - Max JSON body 12 KB
 - `page_url` must be `http:` or `https:` if present
-- **250 inserts / 24h** global cap (abuse throttle if a dev key leaks)
+- **250 inserts / 24h** global cap (abuse throttle if a dev key leaks). If the reports cannot be counted, new ones are refused with a 503 and the extension tries again later
 
 ## If a secret was ever committed
 

@@ -92,9 +92,12 @@ Deno.serve(async (req) => {
     .select("*", { count: "exact", head: true })
     .gte("created_at", since);
 
-  if (countError) {
+  // Without a count there is no limit, so refuse. The extension keeps the report and tries again later.
+  if (countError || typeof recentCount !== "number") {
     console.error("rate limit check failed", countError);
-  } else if ((recentCount || 0) >= MAX_REPORTS_PER_DAY) {
+    return jsonResponse({ error: "rate_limit_unavailable" }, 503);
+  }
+  if (recentCount >= MAX_REPORTS_PER_DAY) {
     return jsonResponse({ error: "rate_limited" }, 429);
   }
 
