@@ -129,11 +129,12 @@ async function main() {
     background.setShowContexts(f.showContexts);
     const verdict = await background.handleSemanticCheck(
       String(f.text || ""),
-      "",
+      String(f.pageUrl || ""),
       String(f.sectionHint || ""),
       String(f.containerTag || "FIXTURE"),
       String(f.precedingContext || ""),
-      Array.isArray(f.protectedShows) ? f.protectedShows : []
+      Array.isArray(f.protectedShows) ? f.protectedShows : [],
+      String(f.threadTitle || "")
     );
 
     const row = {

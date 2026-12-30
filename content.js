@@ -1948,22 +1948,14 @@ function getYouTubeWatchTitle(container) {
   return collapseWhitespace(page?.querySelector(`${YOUTUBE_WATCH_TITLE_SELECTOR} h1`)?.textContent);
 }
 
-/** The title of the Reddit thread a comment is in. Feeds and posts have none. */
-function getRedditThreadTitle(container) {
-  const postId = location.pathname.match(/\/comments\/(\w+)/)?.[1];
-  if (!postId || !isRedditCommentContainer(container)) return "";
-  const post = document.getElementById(`t3_${postId}`);
-  return collapseWhitespace(post?.getAttribute("post-title") || document.querySelector("h1")?.textContent);
+/** The title of the open Reddit thread, once its post has loaded. Feeds have none. */
+function getRedditThreadTitle() {
+  const postId = isRedditHost() && location.pathname.match(/\/comments\/(\w+)/)?.[1];
+  const post = postId && document.getElementById(`t3_${postId}`);
+  return post ? collapseWhitespace(post.getAttribute("post-title") || post.querySelector("h1")?.textContent) : "";
 }
 
-/** What a comment is a reply to, for words like "she". On Reddit the thread title comes first. */
 function getPrecedingContext(container) {
-  const threadTitle = isRedditHost() ? getRedditThreadTitle(container) : "";
-  const context = getNearbyContext(container);
-  return threadTitle ? `Post title: ${threadTitle.slice(0, 230)}\n${context}`.trim() : context;
-}
-
-function getNearbyContext(container) {
   if (isYouTubeHost()) {
     // "I can't believe she did that" only makes sense next to the video it is about.
     const title = getYouTubeWatchTitle(container);
@@ -2106,12 +2098,13 @@ async function evaluateContainer(container) {
   delete logical.dataset.paTextHydrationAttempts;
 
   const analysisText = textToAnalyze.slice(0, MAX_ANALYZE_CHARS);
-  // In a Reddit thread the nearest heading is the thread title, which is not a section like "Reviews".
-  const isInThread = isRedditHost() && Boolean(getRedditThreadTitle(logical));
-  const sectionHint = isXHost() || isYouTubeHost() || isInThread ? "" : getSectionHint(logical);
+  const threadTitle = isRedditComment ? getRedditThreadTitle() : "";
+  if (isRedditComment) checkedThreadTitle.set(logical, threadTitle);
+  // The heading nearest to a Reddit comment is the thread's title, not a section like "Reviews".
+  const sectionHint = isXHost() || isYouTubeHost() || isRedditComment ? "" : getSectionHint(logical);
   const precedingContext = getPrecedingContext(logical);
   const evalKeyVersion = openAiKeyVersion;
-  const checkKey = `${evalKeyVersion}:${evalShieldListVersion}:${evalGeneration}:${precedingContext}:${analysisText}`;
+  const checkKey = `${evalKeyVersion}:${evalShieldListVersion}:${evalGeneration}:${threadTitle}:${precedingContext}:${analysisText}`;
   if (checksInFlight.get(logical) === checkKey) return;
   checksInFlight.set(logical, checkKey);
   let checkFailed = false;
@@ -2123,6 +2116,7 @@ async function evaluateContainer(container) {
       type: "SEMANTIC_CHECK",
       textToAnalyze: analysisText,
       precedingContext,
+      threadTitle,
       sectionHint,
       containerTag: logical.tagName,
     });
@@ -2417,8 +2411,31 @@ function noteYouTubeChange(node) {
   queueYouTubeRefresh(resolvePlotArmorContainer(element));
 }
 
+/** The thread title each Reddit comment was last checked with. */
+const checkedThreadTitle = new WeakMap();
+let lastThreadTitle = "";
+
+/** Comments can load before their thread's title, and Reddit changes threads without a new page. */
+function recheckCommentsUnderNewTitle() {
+  const title = getRedditThreadTitle();
+  if (!title || title === lastThreadTitle) return;
+  lastThreadTitle = title;
+  document.querySelectorAll(REDDIT_COMMENT_SELECTOR).forEach((comment) => {
+    const container = resolvePlotArmorContainer(comment);
+    if (!checkedThreadTitle.has(container) || checkedThreadTitle.get(container) === title) return;
+    if (wasPlotArmorUserRevealed(container)) return;
+    // A blur stays until the new check answers, so nothing flashes.
+    invalidateContainerEvaluations(container);
+    container.removeAttribute(PROCESSED_ATTR);
+    container.removeAttribute(CHECK_FAILED_ATTR);
+    // Off screen, the observer queues it once it comes near again.
+    if (container.getAttribute(VISIBLE_ATTR) !== "0") enqueueEvaluation(container, true);
+  });
+}
+
 const mutationObserver = new MutationObserver((mutations) => {
   if (observersStopped) return;
+  if (isRedditHost()) recheckCommentsUnderNewTitle();
   // The player alone changes the same few nodes many times a second.
   if (isYouTubeHost()) new Set(mutations.map((mutation) => mutation.target)).forEach(noteYouTubeChange);
   mutations.forEach((mutation) => {
@@ -2581,6 +2598,7 @@ function scanPage() {
     childList: true,
     subtree: true,
     characterData: isYouTubeHost(),
+    ...(isRedditHost() ? { attributeFilter: ["post-title"] } : {}),
   });
 }
 

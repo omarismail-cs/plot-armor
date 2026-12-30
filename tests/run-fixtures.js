@@ -58,6 +58,7 @@ async function runPlotArmorFixtures(options = {}) {
       textToAnalyze: String(f.text || ""),
       sectionHint: String(f.sectionHint || ""),
       precedingContext: String(f.precedingContext || ""),
+      threadTitle: String(f.threadTitle || ""),
       containerTag: String(f.containerTag || "FIXTURE"),
       protectedShows,
     };
@@ -66,11 +67,12 @@ async function runPlotArmorFixtures(options = {}) {
           ok: true,
           data: await handleSemanticCheck(
             payload.textToAnalyze,
-            "",
+            String(f.pageUrl || ""),
             payload.sectionHint,
             payload.containerTag,
             payload.precedingContext,
-            protectedShows
+            protectedShows,
+            payload.threadTitle
           ),
         }
       : await chrome.runtime.sendMessage(payload);

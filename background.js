@@ -2456,7 +2456,7 @@ function evalCachePageBucket(pageUrl) {
   try {
     const u = new URL(raw);
     const host = u.hostname.replace(/^www\./i, "").toLowerCase();
-    if (["x.com", "twitter.com", "youtube.com"].includes(host)) return `${host}/*`;
+    if (["x.com", "twitter.com", "youtube.com", "reddit.com"].includes(host)) return `${host}/*`;
   } catch (_) {
     /* ignore */
   }
@@ -2724,7 +2724,8 @@ async function handleSemanticCheck(
   sectionHint = "",
   containerTag = "",
   precedingContext = "",
-  protectedShowsOverride = null
+  protectedShowsOverride = null,
+  threadTitle = ""
 ) {
   acquireServiceWorkerKeepAlive();
   let llmCalls = 0;
@@ -2746,8 +2747,10 @@ async function handleSemanticCheck(
     // inherit entity hits. The LLM still receives preceding separately.
     const precedingTrim = String(precedingContext || "").trim();
     const scanScope = [precedingTrim, text].filter(Boolean).join("\n\n");
-    // Words like "reportedly" in a thread's title say nothing about each comment under it.
-    const cueScope = scanScope.replace(/^Post title: .*$/m, "");
+    // The Reddit thread a comment is in. It only decides which shows the comment may be about: words like
+    // "reportedly" or an actor's name in it say nothing about each comment, and it is never evidence for a block.
+    const thread = String(threadTitle || "").trim().slice(0, 250);
+    const judgeContext = [thread && `Post title: ${thread}`, precedingTrim].filter(Boolean).join("\n");
 
     const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY]);
     const showContexts = local[SHOW_CONTEXTS_KEY] || {};
@@ -2810,12 +2813,10 @@ async function handleSemanticCheck(
     if (isSafe(isFranchiseBusinessMetaContext)) return hardAllow("deterministic-franchise-business-meta");
 
     const tier1ByShow = {};
-    const isInThread = cueScope !== scanScope;
     const matchedShows = protectedShows.filter((showName) => {
       const analysis = tier1AnalyzeShow(scanScope, showContexts[showName], showName);
-      // The thread's title can bring a comment to the AI, but only the comment itself can get it blocked without.
-      tier1ByShow[showName] = isInThread ? tier1AnalyzeShow(cueScope, showContexts[showName], showName) : analysis;
-      return analysis.isMatch || showName === possibleDeathShow;
+      tier1ByShow[showName] = analysis;
+      return analysis.isMatch || showName === possibleDeathShow || matchTitle(thread, showName).isMentioned;
     });
     const matchCount = (showName) => tier1ByShow[showName]?.matchedCount || 0;
     debugLog(`${LOG_PREFIX} SEMANTIC_CHECK tier1 result`, {
@@ -2840,8 +2841,8 @@ async function handleSemanticCheck(
       let escalationReason = "fixture-harness";
       let escalatedShows = protectedShows;
       if (String(containerTag || "").trim() !== "FIXTURE") {
-        const selfLabelsSpoiler = /\bspoilers?\b/i.test(cueScope);
-        const isSpeculativeLeak = SIGNAL_PATTERNS.speculativeLeak.test(cueScope);
+        const selfLabelsSpoiler = /\bspoilers?\b/i.test(scanScope);
+        const isSpeculativeLeak = SIGNAL_PATTERNS.speculativeLeak.test(scanScope);
         const futureAppearanceRumor =
           hasFutureAppearanceInText(scanScope) && protectedShowTitleInText(scanScope, protectedShows);
         if (!selfLabelsSpoiler && !isSpeculativeLeak && !futureAppearanceRumor) {
@@ -2877,7 +2878,8 @@ async function handleSemanticCheck(
     const signals = computeDeterministicSignals({
       text: evaluationText,
       fullText: text,
-      pageUrl,
+      // A thread's address repeats its title, which does not make it a page of facts about the show.
+      pageUrl: thread ? "" : pageUrl,
       sectionHint,
       matchedShows,
       protectedShows,
@@ -2919,7 +2921,7 @@ async function handleSemanticCheck(
     const cacheKey = hashText(
       `${DETECTOR_VERSION}::${evaluationText}::${evalCachePageBucket(pageUrl)}::${normalizeForMatch(
         sectionHint
-      )}::${containerTag}::${normalizeForMatch(precedingTrim.slice(0, 480))}::${judgedShows.join("|")}::${graphHash}`
+      )}::${containerTag}::${normalizeForMatch(judgeContext.slice(0, 520))}::${judgedShows.join("|")}::${graphHash}`
     );
     if (evalCache[cacheKey] && typeof evalCache[cacheKey] === "object") {
       debugLog(`${LOG_PREFIX} SEMANTIC_CHECK cache-hit`, {
@@ -2950,7 +2952,7 @@ async function handleSemanticCheck(
         llmCalls += 1;
         try {
           const showContext = showContexts[showName] || createFallbackContext();
-          const verdict = await runSemanticJudge(showName, showContext, text, precedingContext);
+          const verdict = await runSemanticJudge(showName, showContext, text, judgeContext);
           // Another title already decided this post.
           if (spoiledShow) return;
           verdicts.set(showName, verdict);
@@ -3265,7 +3267,7 @@ function isOwnPage(sender) {
 
 // Replies through sendResponse: only recent Chrome versions accept a returned promise.
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  const { type, showName, textToAnalyze, sectionHint, containerTag, precedingContext } = message || {};
+  const { type, showName, textToAnalyze, sectionHint, containerTag, precedingContext, threadTitle } = message || {};
 
   debugLog(`${LOG_PREFIX} message received`, {
     type,
@@ -3292,7 +3294,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // "FIXTURE" is for our own test runner. It skips the local filter, so every post would cost money.
         fromOwnPage || String(containerTag).trim() !== "FIXTURE" ? containerTag : "",
         precedingContext,
-        fromOwnPage ? message.protectedShows : null
+        fromOwnPage ? message.protectedShows : null,
+        threadTitle
       );
     }
     if (type === "GET_METRICS") return getMetricsSummary();
