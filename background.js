@@ -3109,7 +3109,7 @@ async function startInTab(tabId) {
     target,
     func: () => typeof globalThis.bootPlotArmor === "function",
   });
-  if (!isLoaded) await chrome.scripting.executeScript({ target, files: ["content.js"] });
+  if (!isLoaded) await chrome.scripting.executeScript({ target, files: chrome.runtime.getManifest().content_scripts[0].js });
 }
 
 /** Every site is on unless the user turned it off, but "other" also needs Chrome's permission. */

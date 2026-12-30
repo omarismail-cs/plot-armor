@@ -1069,8 +1069,9 @@ function alignXButton(article, button) {
   button.style[isRtl ? "right" : "left"] = "auto";
 }
 
-// The spots are in pixels, so they are worked out again when the window changes size.
-if (isXHost()) {
+/** The spots are in pixels, so they are worked out again when the window changes size. */
+function setupXResize() {
+  if (!isXHost()) return;
   window.addEventListener("resize", () => {
     if (observersStopped) return;
     document.querySelectorAll('article [role="group"] > .plot-armor-report-btn').forEach((button) => {
@@ -2625,6 +2626,7 @@ function bootPlotArmor() {
     setupMissedSpoilerButton();
     setupSpaNavigationListener();
     setupXScrollRediscover();
+    setupXResize();
     debugLog("Semantic scanner initialized");
   };
 
