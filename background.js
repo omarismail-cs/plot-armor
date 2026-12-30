@@ -1688,7 +1688,15 @@ async function handleSemanticCheck(
     // Evaluate the highest-risk snippet inside long blocks for better relevance.
     const evaluationText = pickBestEvaluationText(text, matchedShows, showContexts);
 
-    const signals = computeDeterministicSignals({
+    // Names in the video title or the line before say what a post is about. They are no proof that it spoils anything.
+    const ownTier1ByShow = precedingTrim
+      ? Object.fromEntries(
+          matchedShows.map((showName) => [showName, tier1AnalyzeShow(text, showContexts[showName], showName)])
+        )
+      : tier1ByShow;
+    const ownMatchCount = (showName) => ownTier1ByShow[showName]?.matchedCount || 0;
+    const byLikeliest = (a, b) => ownMatchCount(b) - ownMatchCount(a) || matchCount(b) - matchCount(a);
+    const signalInput = {
       text: evaluationText,
       fullText: text,
       // A thread's address repeats its title, which does not make it a page of facts about the show.
@@ -1696,14 +1704,20 @@ async function handleSemanticCheck(
       sectionHint,
       matchedShows,
       protectedShows,
-      tier1ByShow,
       showContexts,
-    });
-    // The LLM decides a possible one-word death, so an overruled rule must not shift its threshold.
-    const isRuleOverruled = possibleDeathShow && (signals.hardAllow.matched || signals.hardBlock.matched);
+    };
+    const signals = computeDeterministicSignals({ ...signalInput, tier1ByShow: ownTier1ByShow });
+    // It would be a clear spoiler if those names counted. That is too suspicious to wave through, so the LLM decides.
+    const isSuspicious =
+      Boolean(precedingTrim) &&
+      !signals.hardBlock.matched &&
+      computeDeterministicSignals({ ...signalInput, tier1ByShow }).hardBlock.matched;
+    const mustAskLlm = Boolean(possibleDeathShow) || isSuspicious;
+    // When the LLM has to decide, an overruled rule must not shift its threshold.
+    const isRuleOverruled = mustAskLlm && (signals.hardAllow.matched || signals.hardBlock.matched);
     const dynamicThreshold = getDynamicThreshold(isRuleOverruled ? 0 : signals.riskScore);
 
-    if (signals.hardAllow.matched && !possibleDeathShow) {
+    if (signals.hardAllow.matched && !mustAskLlm) {
       return finishCheck({
         isSpoiler: false,
         confidence: 0.05,
@@ -1715,12 +1729,12 @@ async function handleSemanticCheck(
       });
     }
 
-    if (signals.hardBlock.matched && !possibleDeathShow) {
+    if (signals.hardBlock.matched && !mustAskLlm) {
       return finishCheck({
         isSpoiler: true,
         confidence: 0.95,
         reason: signals.hardBlock.reason,
-        matchedShow: [...matchedShows].sort((a, b) => matchCount(b) - matchCount(a))[0],
+        matchedShow: [...matchedShows].sort(byLikeliest)[0],
         source: "tier1-hard-block",
         score: signals.riskScore,
         sectionHint,
@@ -1755,7 +1769,7 @@ async function handleSemanticCheck(
     const keyVersionAtStart = keyVersion;
 
     // Two titles at a time, likeliest first: asked one by one, a post stays readable for a second per title.
-    const waitingShows = [...matchedShows].sort((a, b) => matchCount(b) - matchCount(a));
+    const waitingShows = [...matchedShows].sort(byLikeliest);
     const verdicts = new Map();
     let spoiledShow = "";
     let stopAsking = false;
