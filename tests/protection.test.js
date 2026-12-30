@@ -3,7 +3,7 @@
  *
  *   node --test tests/protection.test.js
  *
- * Loads background.js and content.js into sandboxes with stubbed browser APIs. No network, no API quota.
+ * Loads background.js (with the files it imports) and the page script into sandboxes with stubbed browser APIs. No network, no API quota.
  */
 const test = require("node:test");
 const assert = require("node:assert/strict");
