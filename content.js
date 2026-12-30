@@ -996,32 +996,76 @@ function findXActionRow(article) {
     .filter((group) => group.querySelector('[data-testid="reply"]'))
     .pop();
   if (!row) return null;
-  const cells = Array.from(row.children).filter((cell) => !cell.classList.contains("plot-armor-report-btn"));
+  const cells = Array.from(row.children).filter(
+    (cell) => !cell.classList.contains("plot-armor-report-btn") && cell.getClientRects().length
+  );
   let firstIcon = null;
   for (let i = cells.length - 1; i >= 0; i -= 1) {
     if (cells[i].matches(counter) || cells[i].querySelector(counter)) break;
     firstIcon = cells[i];
   }
-  return { row, firstIcon, gap: findXWideGap(cells) };
+  const isRtl = getComputedStyle(row).direction === "rtl";
+  return { row, firstIcon, isRtl, gap: findXWideGap(cells.slice(cells.indexOf(firstIcon)), isRtl) };
 }
 
-/** An opened post spreads its buttons out, which leaves a wide gap before the last one. In the feed there is none. */
-function findXWideGap(cells) {
-  const [previous, last] = cells.slice(-2);
-  if (!last) return null;
+/** An opened post spreads its small icons out, which leaves a wide gap before the last one. In the feed there is none. */
+function findXWideGap(icons, isRtl) {
+  if (icons.length < 2) return null;
+  const [previous, last] = icons.slice(-2);
   // The cell itself is wider than the icon and count in it.
-  const rights = Array.from(previous.querySelectorAll("svg"), (icon) => icon.getBoundingClientRect().right);
+  const rects = Array.from(previous.querySelectorAll("svg"), (icon) => icon.getBoundingClientRect());
   const texts = document.createTreeWalker(previous, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
   while (texts.nextNode()) {
+    if (!texts.currentNode.data.trim()) continue;
     range.selectNodeContents(texts.currentNode);
-    rights.push(range.getBoundingClientRect().right);
+    rects.push(range.getBoundingClientRect());
   }
-  if (!rights.length) return null;
-  const left = Math.max(...rights);
-  const right = last.getBoundingClientRect().left;
+  const shown = rects.filter((rect) => rect.width && rect.height);
+  if (!shown.length) return null;
+  const lastBox = last.getBoundingClientRect();
+  const left = isRtl ? lastBox.right : Math.max(...shown.map((rect) => rect.right));
+  const right = isRtl ? Math.min(...shown.map((rect) => rect.left)) : lastBox.left;
   return right - left >= REPORT_ICON_SIZE + 16 ? { middle: (left + right) / 2, last } : null;
 }
+
+/** Moves a button that is already in X's row to its spot. */
+function alignXButton({ row, firstIcon, isRtl, gap }, button) {
+  // The words open away from the edge the last icon is at.
+  button.classList.toggle("plot-armor-report-btn--tip-right", isRtl);
+  if (!button.classList.contains("plot-armor-report-btn--float")) {
+    button.style.left = "0px";
+    if (!gap) return;
+    const box = button.getBoundingClientRect();
+    button.style.left = `${Math.round(gap.middle - (box.left + box.right) / 2)}px`;
+    return;
+  }
+  const box = row.getBoundingClientRect();
+  let fromEnd = 0;
+  if (gap) {
+    fromEnd = (isRtl ? gap.middle - box.left : box.right - gap.middle) - REPORT_ICON_SIZE / 2;
+  } else if (firstIcon) {
+    const icon = firstIcon.getBoundingClientRect();
+    // In a spread-out cell the icon is at the start, on the right when the page reads right to left.
+    fromEnd = (isRtl ? icon.right - box.left : box.right - icon.left) + 6;
+  }
+  button.style[isRtl ? "left" : "right"] = `${Math.max(0, Math.round(fromEnd))}px`;
+  button.style[isRtl ? "right" : "left"] = "auto";
+}
+
+/** The spots are in pixels, so they are worked out again when the window changes size. */
+const xRowObserver = new ResizeObserver((entries) => {
+  for (const { target: row } of entries) {
+    const buttons = row.querySelectorAll(":scope > .plot-armor-report-btn");
+    const article = row.closest("article");
+    if (!buttons.length || !article) {
+      xRowObserver.unobserve(row);
+      continue;
+    }
+    const actions = findXActionRow(article);
+    if (actions) buttons.forEach((button) => alignXButton(actions, button));
+  }
+});
 
 /** Text and background colours that fit the page around `near`, whatever theme it uses. */
 function applyPageTheme(button, near) {
@@ -1132,25 +1176,16 @@ function placeReportButton(container, button, { isQuiet = false } = {}) {
       floatReportButton(actions.row, button);
       button.style.top = "50%";
       button.style.marginTop = "-12px";
-      const rowRight = actions.row.getBoundingClientRect().right;
-      if (actions.gap) {
-        button.style.right = `${Math.round(rowRight - actions.gap.middle - REPORT_ICON_SIZE / 2)}px`;
-      } else if (actions.firstIcon) {
-        const gap = rowRight - actions.firstIcon.getBoundingClientRect().left;
-        button.style.right = `${Math.max(0, Math.round(gap) + 6)}px`;
-      }
+      alignXButton(actions, button);
     } else {
       button.style.margin = "-2px 4px";
       // On a phone-width window the words would push the counts into each other.
       if (actions.row.clientWidth < 440) button.classList.add("plot-armor-report-btn--tip");
       actions.row.insertBefore(button, actions.gap ? actions.gap.last : actions.firstIcon);
-      // The other buttons just made room for it, so the middle of the gap has moved.
-      const gap = actions.gap && findXActionRow(container).gap;
-      if (gap) {
-        const box = button.getBoundingClientRect();
-        button.style.left = `${Math.round(gap.middle - (box.left + box.right) / 2)}px`;
-      }
+      // The other buttons just made room for it, so the gap has moved.
+      alignXButton(findXActionRow(container), button);
     }
+    if (actions) xRowObserver.observe(actions.row);
     return;
   }
 

@@ -1545,6 +1545,7 @@ function loadPage(count, host = "news.example", sitesOff = [], { breakChannel = 
     Document: class {},
     Node: {},
     IntersectionObserver: FakeObserver,
+    ResizeObserver: FakeObserver,
     MutationObserver: FakeObserver,
     // Waits of 5 seconds or more are cut short.
     setTimeout: (fn, ms) => {
