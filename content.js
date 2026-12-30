@@ -997,7 +997,8 @@ function findXActionRow(article) {
     .pop();
   if (!row) return null;
   const cells = Array.from(row.children).filter(
-    (cell) => !cell.classList.contains("plot-armor-report-btn") && cell.getClientRects().length
+    (cell) =>
+      !cell.classList.contains("plot-armor-report-btn") && cell.getClientRects().length && cell.querySelector("button, a, svg")
   );
   let firstIcon = null;
   for (let i = cells.length - 1; i >= 0; i -= 1) {
@@ -1005,7 +1006,7 @@ function findXActionRow(article) {
     firstIcon = cells[i];
   }
   const isRtl = getComputedStyle(row).direction === "rtl";
-  return { row, firstIcon, isRtl, gap: findXWideGap(cells.slice(cells.indexOf(firstIcon)), isRtl) };
+  return { row, firstIcon, isRtl, gap: firstIcon && findXWideGap(cells.slice(cells.indexOf(firstIcon)), isRtl) };
 }
 
 /** An opened post spreads its small icons out, which leaves a wide gap before the last one. In the feed there is none. */
@@ -1029,15 +1030,30 @@ function findXWideGap(icons, isRtl) {
   return right - left >= REPORT_ICON_SIZE + 16 ? { middle: (left + right) / 2, last } : null;
 }
 
-/** Moves a button that is already in X's row to its spot. */
-function alignXButton({ row, firstIcon, isRtl, gap }, button) {
+/** Puts a button at its spot in X's row. Runs again when the window changes size. */
+function alignXButton(article, button) {
+  const isFloating = button.classList.contains("plot-armor-report-btn--float");
+  // The row is measured as it is without the button.
+  if (!isFloating) button.style.display = "none";
+  const actions = findXActionRow(article);
+  button.style.display = "";
+  if (!actions) return;
+
+  const { row, firstIcon, isRtl, gap } = actions;
   // The words open away from the edge the last icon is at.
   button.classList.toggle("plot-armor-report-btn--tip-right", isRtl);
-  if (!button.classList.contains("plot-armor-report-btn--float")) {
+  if (!isFloating) {
+    // On a phone-width window the words would push the counts into each other.
+    button.classList.toggle("plot-armor-report-btn--tip", row.clientWidth < 440);
     button.style.left = "0px";
-    if (!gap) return;
-    const box = button.getBoundingClientRect();
-    button.style.left = `${Math.round(gap.middle - (box.left + box.right) / 2)}px`;
+    const next = gap ? gap.last : firstIcon;
+    if (button.parentElement !== row || button.nextElementSibling !== next) row.insertBefore(button, next);
+    // The other buttons just made room for it, so the gap has moved.
+    const newGap = gap && findXActionRow(article).gap;
+    if (newGap) {
+      const box = button.getBoundingClientRect();
+      button.style.left = `${Math.round(newGap.middle - (box.left + box.right) / 2)}px`;
+    }
     return;
   }
   const box = row.getBoundingClientRect();
@@ -1053,19 +1069,15 @@ function alignXButton({ row, firstIcon, isRtl, gap }, button) {
   button.style[isRtl ? "right" : "left"] = "auto";
 }
 
-/** The spots are in pixels, so they are worked out again when the window changes size. */
-const xRowObserver = new ResizeObserver((entries) => {
-  for (const { target: row } of entries) {
-    const buttons = row.querySelectorAll(":scope > .plot-armor-report-btn");
-    const article = row.closest("article");
-    if (!buttons.length || !article) {
-      xRowObserver.unobserve(row);
-      continue;
-    }
-    const actions = findXActionRow(article);
-    if (actions) buttons.forEach((button) => alignXButton(actions, button));
-  }
-});
+// The spots are in pixels, so they are worked out again when the window changes size.
+if (isXHost()) {
+  window.addEventListener("resize", () => {
+    if (observersStopped) return;
+    document.querySelectorAll('article [role="group"] > .plot-armor-report-btn').forEach((button) => {
+      alignXButton(button.closest("article"), button);
+    });
+  });
+}
 
 /** Text and background colours that fit the page around `near`, whatever theme it uses. */
 function applyPageTheme(button, near) {
@@ -1176,16 +1188,11 @@ function placeReportButton(container, button, { isQuiet = false } = {}) {
       floatReportButton(actions.row, button);
       button.style.top = "50%";
       button.style.marginTop = "-12px";
-      alignXButton(actions, button);
+      alignXButton(container, button);
     } else {
       button.style.margin = "-2px 4px";
-      // On a phone-width window the words would push the counts into each other.
-      if (actions.row.clientWidth < 440) button.classList.add("plot-armor-report-btn--tip");
-      actions.row.insertBefore(button, actions.gap ? actions.gap.last : actions.firstIcon);
-      // The other buttons just made room for it, so the gap has moved.
-      alignXButton(findXActionRow(container), button);
+      alignXButton(container, button);
     }
-    if (actions) xRowObserver.observe(actions.row);
     return;
   }
 
