@@ -1948,6 +1948,13 @@ function getYouTubeWatchTitle(container) {
   return collapseWhitespace(page?.querySelector(`${YOUTUBE_WATCH_TITLE_SELECTOR} h1`)?.textContent);
 }
 
+/** The title of the open Reddit thread, once its post has loaded. Feeds have none. */
+function getRedditThreadTitle() {
+  const postId = isRedditHost() && location.pathname.match(/\/comments\/(\w+)/)?.[1];
+  const post = postId && document.getElementById(`t3_${postId}`);
+  return post ? collapseWhitespace(post.getAttribute("post-title") || post.querySelector("h1")?.textContent) : "";
+}
+
 function getPrecedingContext(container) {
   if (isYouTubeHost()) {
     // "I can't believe she did that" only makes sense next to the video it is about.
@@ -2029,9 +2036,10 @@ function scheduleRecheck() {
   recheckTimer = setTimeout(recheckFailedContainers, delay);
 }
 
-/** A YouTube blur can stay on during a recheck, until there is a new answer. */
+/** A blur on YouTube or on a Reddit comment can stay on during a recheck, until there is a new answer. */
 function removeKeptBlur(container) {
-  if (isYouTubeHost() && getPlotArmorBlurSurface(container).classList.contains(BLUR_CLASS)) {
+  const canBeKept = isYouTubeHost() || (isRedditHost() && isRedditCommentContainer(container));
+  if (canBeKept && getPlotArmorBlurSurface(container).classList.contains(BLUR_CLASS)) {
     revealContainer(container, { skipReport: true });
   }
 }
@@ -2091,10 +2099,17 @@ async function evaluateContainer(container) {
   delete logical.dataset.paTextHydrationAttempts;
 
   const analysisText = textToAnalyze.slice(0, MAX_ANALYZE_CHARS);
-  const sectionHint = isXHost() || isYouTubeHost() ? "" : getSectionHint(logical);
+  const threadTitle = isRedditComment ? getRedditThreadTitle() : "";
+  if (isRedditComment) {
+    checkedThreadTitle.set(logical, threadTitle);
+    // Checked without the title, or with another one: compare every comment when it next appears.
+    if (threadTitle !== lastThreadTitle) lastThreadTitle = "";
+  }
+  // The heading nearest to a Reddit comment is the thread's title, not a section like "Reviews".
+  const sectionHint = isXHost() || isYouTubeHost() || isRedditComment ? "" : getSectionHint(logical);
   const precedingContext = getPrecedingContext(logical);
   const evalKeyVersion = openAiKeyVersion;
-  const checkKey = `${evalKeyVersion}:${evalShieldListVersion}:${evalGeneration}:${precedingContext}:${analysisText}`;
+  const checkKey = `${evalKeyVersion}:${evalShieldListVersion}:${evalGeneration}:${threadTitle}:${precedingContext}:${analysisText}`;
   if (checksInFlight.get(logical) === checkKey) return;
   checksInFlight.set(logical, checkKey);
   let checkFailed = false;
@@ -2106,6 +2121,7 @@ async function evaluateContainer(container) {
       type: "SEMANTIC_CHECK",
       textToAnalyze: analysisText,
       precedingContext,
+      threadTitle,
       sectionHint,
       containerTag: logical.tagName,
     });
@@ -2400,8 +2416,31 @@ function noteYouTubeChange(node) {
   queueYouTubeRefresh(resolvePlotArmorContainer(element));
 }
 
+/** The thread title each Reddit comment was last checked with. */
+const checkedThreadTitle = new WeakMap();
+let lastThreadTitle = "";
+
+/** Comments can load before their thread's title, and Reddit changes threads without a new page. */
+function recheckCommentsUnderNewTitle() {
+  const title = getRedditThreadTitle();
+  if (!title || title === lastThreadTitle) return;
+  lastThreadTitle = title;
+  document.querySelectorAll(REDDIT_COMMENT_SELECTOR).forEach((comment) => {
+    const container = resolvePlotArmorContainer(comment);
+    if (!checkedThreadTitle.has(container) || checkedThreadTitle.get(container) === title) return;
+    if (wasPlotArmorUserRevealed(container)) return;
+    // A blur stays until the new check answers, so nothing flashes.
+    invalidateContainerEvaluations(container);
+    container.removeAttribute(PROCESSED_ATTR);
+    container.removeAttribute(CHECK_FAILED_ATTR);
+    // Off screen, the observer queues it once it comes near again.
+    if (container.getAttribute(VISIBLE_ATTR) !== "0") enqueueEvaluation(container, true);
+  });
+}
+
 const mutationObserver = new MutationObserver((mutations) => {
   if (observersStopped) return;
+  if (isRedditHost()) recheckCommentsUnderNewTitle();
   // The player alone changes the same few nodes many times a second.
   if (isYouTubeHost()) new Set(mutations.map((mutation) => mutation.target)).forEach(noteYouTubeChange);
   mutations.forEach((mutation) => {
@@ -2511,6 +2550,7 @@ function setupSpaNavigationListener() {
     // New view -> let the host paint its tree, then rediscover.
     setTimeout(() => {
       if (observersStopped) return;
+      if (isRedditHost()) recheckCommentsUnderNewTitle();
       discoverContainers(document);
       debounceProcessVisible();
     }, 50);
@@ -2564,6 +2604,7 @@ function scanPage() {
     childList: true,
     subtree: true,
     characterData: isYouTubeHost(),
+    ...(isRedditHost() ? { attributeFilter: ["post-title"] } : {}),
   });
 }
 

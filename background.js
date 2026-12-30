@@ -42,7 +42,7 @@ const WIKIPEDIA_RETRIES = 2;
 const WIKIPEDIA_PAGES_AT_ONCE = 5;
 const SPOILER_CONFIDENCE_THRESHOLD = 0.58;
 const MIN_CONFIDENCE_FLOOR = 0.4;
-const DETECTOR_VERSION = "v15.20";
+const DETECTOR_VERSION = "v15.21";
 
 // --- Reports from the buttons on posts ---
 // Always saved here first. Copies go to Supabase when .env has its address, and wait here while it is down.
@@ -2220,7 +2220,7 @@ function matchTitle(text, showName) {
     (isUsable(joined(phrase)) && joinedText.includes(joined(phrase)));
 
   if (title && spacedText.includes(spaced(title)) && isUsable(spaced(title))) {
-    return { isMentioned: true, terms: title.includes(" ") ? [title, ...distinctiveTokens(title)] : [title] };
+    return { isMentioned: true, terms: [title] };
   }
 
   const withoutSequel = (value) => value.replace(/\s+(?:part\s+\w+|(?:vol(?:ume|\.)?\s+)?\d+|i{2,3}|iv|vi{0,3}|ix|x)$/, "");
@@ -2456,7 +2456,7 @@ function evalCachePageBucket(pageUrl) {
   try {
     const u = new URL(raw);
     const host = u.hostname.replace(/^www\./i, "").toLowerCase();
-    if (["x.com", "twitter.com", "youtube.com"].includes(host)) return `${host}/*`;
+    if (["x.com", "twitter.com", "youtube.com", "reddit.com"].includes(host)) return `${host}/*`;
   } catch (_) {
     /* ignore */
   }
@@ -2724,7 +2724,8 @@ async function handleSemanticCheck(
   sectionHint = "",
   containerTag = "",
   precedingContext = "",
-  protectedShowsOverride = null
+  protectedShowsOverride = null,
+  threadTitle = ""
 ) {
   acquireServiceWorkerKeepAlive();
   let llmCalls = 0;
@@ -2746,6 +2747,10 @@ async function handleSemanticCheck(
     // inherit entity hits. The LLM still receives preceding separately.
     const precedingTrim = String(precedingContext || "").trim();
     const scanScope = [precedingTrim, text].filter(Boolean).join("\n\n");
+    // The Reddit thread a comment is in. It only decides which shows the comment may be about: words like
+    // "reportedly" or an actor's name in it say nothing about each comment, and it is never evidence for a block.
+    const thread = String(threadTitle || "").trim().slice(0, 250);
+    const judgeContext = [thread && `Post title: ${thread}`, precedingTrim].filter(Boolean).join("\n");
 
     const local = await chrome.storage.local.get([SHOW_CONTEXTS_KEY]);
     const showContexts = local[SHOW_CONTEXTS_KEY] || {};
@@ -2811,8 +2816,9 @@ async function handleSemanticCheck(
     const matchedShows = protectedShows.filter((showName) => {
       const analysis = tier1AnalyzeShow(scanScope, showContexts[showName], showName);
       tier1ByShow[showName] = analysis;
-      return analysis.isMatch || showName === possibleDeathShow;
+      return analysis.isMatch || showName === possibleDeathShow || matchTitle(thread, showName).isMentioned;
     });
+    const matchCount = (showName) => tier1ByShow[showName]?.matchedCount || 0;
     debugLog(`${LOG_PREFIX} SEMANTIC_CHECK tier1 result`, {
       textLength: text.length,
       protectedShows: protectedShows.length,
@@ -2872,7 +2878,8 @@ async function handleSemanticCheck(
     const signals = computeDeterministicSignals({
       text: evaluationText,
       fullText: text,
-      pageUrl,
+      // A thread's address repeats its title, which does not make it a page of facts about the show.
+      pageUrl: thread ? "" : pageUrl,
       sectionHint,
       matchedShows,
       protectedShows,
@@ -2900,7 +2907,7 @@ async function handleSemanticCheck(
         isSpoiler: true,
         confidence: 0.95,
         reason: signals.hardBlock.reason,
-        matchedShow: matchedShows[0],
+        matchedShow: [...matchedShows].sort((a, b) => matchCount(b) - matchCount(a))[0],
         source: "tier1-hard-block",
         score: signals.riskScore,
         sectionHint,
@@ -2914,7 +2921,7 @@ async function handleSemanticCheck(
     const cacheKey = hashText(
       `${DETECTOR_VERSION}::${evaluationText}::${evalCachePageBucket(pageUrl)}::${normalizeForMatch(
         sectionHint
-      )}::${containerTag}::${normalizeForMatch(precedingTrim.slice(0, 480))}::${judgedShows.join("|")}::${graphHash}`
+      )}::${containerTag}::${normalizeForMatch(judgeContext.slice(0, 520))}::${judgedShows.join("|")}::${graphHash}`
     );
     if (evalCache[cacheKey] && typeof evalCache[cacheKey] === "object") {
       debugLog(`${LOG_PREFIX} SEMANTIC_CHECK cache-hit`, {
@@ -2935,7 +2942,6 @@ async function handleSemanticCheck(
     const keyVersionAtStart = keyVersion;
 
     // Two titles at a time, likeliest first: asked one by one, a post stays readable for a second per title.
-    const matchCount = (showName) => tier1ByShow[showName]?.matchedCount || 0;
     const waitingShows = [...matchedShows].sort((a, b) => matchCount(b) - matchCount(a));
     const verdicts = new Map();
     let spoiledShow = "";
@@ -2946,7 +2952,7 @@ async function handleSemanticCheck(
         llmCalls += 1;
         try {
           const showContext = showContexts[showName] || createFallbackContext();
-          const verdict = await runSemanticJudge(showName, showContext, text, precedingContext);
+          const verdict = await runSemanticJudge(showName, showContext, text, judgeContext);
           // Another title already decided this post.
           if (spoiledShow) return;
           verdicts.set(showName, verdict);
@@ -3261,7 +3267,7 @@ function isOwnPage(sender) {
 
 // Replies through sendResponse: only recent Chrome versions accept a returned promise.
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  const { type, showName, textToAnalyze, sectionHint, containerTag, precedingContext } = message || {};
+  const { type, showName, textToAnalyze, sectionHint, containerTag, precedingContext, threadTitle } = message || {};
 
   debugLog(`${LOG_PREFIX} message received`, {
     type,
@@ -3288,7 +3294,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // "FIXTURE" is for our own test runner. It skips the local filter, so every post would cost money.
         fromOwnPage || String(containerTag).trim() !== "FIXTURE" ? containerTag : "",
         precedingContext,
-        fromOwnPage ? message.protectedShows : null
+        fromOwnPage ? message.protectedShows : null,
+        threadTitle
       );
     }
     if (type === "GET_METRICS") return getMetricsSummary();
