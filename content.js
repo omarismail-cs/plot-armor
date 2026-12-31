@@ -2558,6 +2558,7 @@ function turnSiteOff() {
   document.querySelectorAll(`[${VISIBLE_ATTR}]`).forEach((el) => el.removeAttribute(VISIBLE_ATTR));
   visibleContainers.clear();
   observedContainers = new WeakSet();
+  checkPageIsReadable();
 }
 
 function turnSiteOn() {
@@ -2598,6 +2599,7 @@ function setupSpaNavigationListener() {
     if (observersStopped) return;
     if (location.href === lastHref) return;
     lastHref = location.href;
+    checkPageIsReadable();
     debugLog("SPA navigation detected, rediscovering", { href: lastHref });
     // New view -> let the host paint its tree, then rediscover.
     setTimeout(() => {
@@ -2752,5 +2754,9 @@ const reportAskFailure = (error) => console.error("Plot Armor could not check wh
 askWhichSitesAreOff().catch(reportAskFailure);
 // A page kept for the Back button misses changes made meanwhile.
 window.addEventListener("pageshow", (event) => {
-  if (event.persisted) askWhichSitesAreOff().catch(reportAskFailure);
+  if (!event.persisted) return;
+  // Chrome dropped this tab's badge when the page was left, so it has to be asked for again.
+  isPageUnreadable = false;
+  failedBlindChecks = 0;
+  askWhichSitesAreOff().catch(reportAskFailure);
 });

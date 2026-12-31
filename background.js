@@ -414,7 +414,8 @@ function showUnreadableBadge(tabId, isUnreadable) {
   if (tabId == null) return;
   chrome.action.setBadgeBackgroundColor({ color: "#ff5e7e" });
   // Without a text, the tab goes back to the badge that all tabs share.
-  chrome.action.setBadgeText({ tabId, text: isUnreadable ? "!" : null });
+  // It fails when the tab was just closed.
+  chrome.action.setBadgeText({ tabId, text: isUnreadable ? "!" : null }).catch(() => {});
 }
 
 /**

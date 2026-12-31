@@ -133,7 +133,10 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
     AbortSignal,
     chrome: {
       action: {
-        setBadgeText: ({ text, tabId }) => (tabId == null ? (badge = text) : tabBadges.set(tabId, text)),
+        setBadgeText: async ({ text, tabId }) => {
+          if (tabId == null) badge = text;
+          else tabBadges.set(tabId, text);
+        },
         setBadgeBackgroundColor() {},
       },
       storage: { local: area(local, "local"), sync: area(sync, "sync"), session: area(session, "session"), onChanged: { addListener: (fn) => (onStorageChanged = fn) } },
@@ -1724,8 +1727,15 @@ test("opening another page or turning the site off takes the unreadable warning 
   assert.deepEqual(page.unreadableNotes, [true, false, true]);
   page.changeStorage("sitesOff", "session", { newValue: ["x"] });
   assert.equal(page.askStatus().isUnreadable, false);
-  page.checkPageIsReadable();
-  assert.deepEqual(page.unreadableNotes, [true, false, true, false]);
+  assert.deepEqual(page.unreadableNotes, [true, false, true, false], "at once, not at the next check");
+});
+
+test("the unreadable warning comes back with the Back button", async () => {
+  const page = await openPage("x.com", { pathname: "/home" }, postLinks(6, (i) => `/someone/status/10${i}`));
+  for (let i = 0; i < 3; i += 1) page.checkPageIsReadable();
+  await page.comeBack([]);
+  for (let i = 0; i < 3; i += 1) page.checkPageIsReadable();
+  assert.deepEqual(page.unreadableNotes, [true, true]);
 });
 
 test("the unreadable warning is shown on that tab only", async () => {
