@@ -64,7 +64,7 @@ High-signal patterns can short-circuit to blur or hard-allow (e.g. relationship 
 ## On-page behavior (`content.js`)
 
 - Blur + click-to-reveal.
-- **X/Twitter:** full-card veil (backdrop) so media stays covered. The report button sits left of the small icons in the feed. On an opened post, where the buttons are spread out, it goes in the middle of the gap before the last one (`findXWideGap`).
+- **X/Twitter:** full-card veil (backdrop) so media stays covered. The report button sits left of the small icons in the feed. In the old layout, an opened post spread its buttons out, and it went in the middle of the gap before the last one (`findXWideGap`). X replaced its page layout on 31 December 2026: `data-testid` is gone from posts. A post is now `[role="article"][data-href]` in a feed and a plain `article` when opened, and its action row is found through `[data-engagement-action="share"]`, the only label every post has. An opened post also contains the reply box (`[data-composer]`): its text is never checked, and the cover stops above it (`keepXCoverOffReplyBox`). The old layout still works.
 - **Quote tweets:** quoted-card text merged into the snippet sent for classification.
 - **Prefetch:** larger intersection margin (~1400px) + eager queueing for near-viewport nodes.
 - **Reddit:** reveal is **per comment** on threads; feed posts target `shreddit-post` (the wrapping `<article data-post-id>` shell is ignored so the card is not evaluated twice). **Not a spoiler?** on feed posts is placed in the action row beside Share when possible. On comments it goes inside `shreddit-comment-action-row`, after the “…” button, using that element's `overflow` slot; with little room the label opens as a bubble above.

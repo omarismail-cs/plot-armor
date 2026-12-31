@@ -275,7 +275,8 @@ function buildCandidateSelector() {
     ].join(", ");
   }
   if (isXHost()) {
-    return 'article[data-testid="tweet"], [data-testid="cellInnerDiv"] article';
+    // In a feed the whole card, on an opened post its article. Articles further in belong to a quoted post.
+    return '[role="article"][data-href], article:not([role="article"] *, article *)';
   }
   if (isYouTubeHost()) {
     return [
@@ -504,6 +505,11 @@ function injectStyles() {
       isolation: isolate;
       min-height: 2em;
       pointer-events: none;
+    }
+
+    /* The reply box in an opened X post stays usable. The post itself is under the cover. */
+    article.${BLUR_CLASS}:has([data-composer]) {
+      pointer-events: auto;
     }
 
     /* X/Twitter: full-bleed veil + backdrop-filter obscures media reliably. */
@@ -987,26 +993,45 @@ function appendRedditReportButtonFallback(container, reportBtn, onRedditComment,
   appendReportButtonAfterContent(container, reportBtn);
 }
 
-/** X's action row, and the first of the small icons at its right end. */
+/**
+ * X's action row, and the first of the small icons at its right end.
+ * Only the share button is labelled on every post: the first posts of a freshly loaded page lack the other labels.
+ */
 function findXActionRow(article) {
+  const share = Array.from(article.querySelectorAll('[data-engagement-action="share"]')).pop();
+  const { row, firstIcon } = share
+    ? { row: share.parentElement.parentElement, firstIcon: share.parentElement }
+    : findOldXActionRow(article);
+  if (!row) return null;
+  const isRtl = getComputedStyle(row).direction === "rtl";
+  return { row, firstIcon, isRtl, gap: firstIcon && findXWideGap(getXRowCells(row, firstIcon), isRtl) };
+}
+
+/** The cells of an action row, from `first` on. */
+function getXRowCells(row, first = null) {
+  const cells = Array.from(row.children).filter(
+    (cell) =>
+      !cell.classList.contains("plot-armor-report-btn") && cell.getClientRects().length && cell.querySelector("button, a, svg")
+  );
+  return first ? cells.slice(cells.indexOf(first)) : cells;
+}
+
+/** The layout X had until 31 December 2026, in case some people still get it. */
+function findOldXActionRow(article) {
   const counter =
     '[data-testid="reply"], [data-testid="retweet"], [data-testid="unretweet"], [data-testid="like"], [data-testid="unlike"], a[href*="/analytics"]';
   // The last one is this post's own row: a quoted post has none, and photos come before it.
   const row = Array.from(article.querySelectorAll('[role="group"]'))
     .filter((group) => group.querySelector('[data-testid="reply"]'))
     .pop();
-  if (!row) return null;
-  const cells = Array.from(row.children).filter(
-    (cell) =>
-      !cell.classList.contains("plot-armor-report-btn") && cell.getClientRects().length && cell.querySelector("button, a, svg")
-  );
+  if (!row) return {};
+  const cells = getXRowCells(row);
   let firstIcon = null;
   for (let i = cells.length - 1; i >= 0; i -= 1) {
     if (cells[i].matches(counter) || cells[i].querySelector(counter)) break;
     firstIcon = cells[i];
   }
-  const isRtl = getComputedStyle(row).direction === "rtl";
-  return { row, firstIcon, isRtl, gap: firstIcon && findXWideGap(cells.slice(cells.indexOf(firstIcon)), isRtl) };
+  return { row, firstIcon };
 }
 
 /** An opened post spreads its small icons out, which leaves a wide gap before the last one. In the feed there is none. */
@@ -1074,8 +1099,9 @@ function setupXResize() {
   if (!isXHost()) return;
   window.addEventListener("resize", () => {
     if (observersStopped) return;
-    document.querySelectorAll('article [role="group"] > .plot-armor-report-btn').forEach((button) => {
-      alignXButton(button.closest("article"), button);
+    document.querySelectorAll(".plot-armor-report-btn").forEach((button) => {
+      const post = button.closest(getCandidateSelector());
+      if (post) alignXButton(post, button);
     });
   });
 }
@@ -1740,6 +1766,25 @@ function revealContainer(container, options = {}) {
   });
 }
 
+/** An opened X post also holds the reply box. It can load late and grow, and so can the pictures above it. */
+function keepXCoverOffReplyBox(post) {
+  const [veil, intercept, label] = [".plot-armor-x-veil", ".plot-armor-intercept", `.${OVERLAY_CLASS}`].map((part) =>
+    post.querySelector(`:scope > ${part}`)
+  );
+  const fit = () => {
+    const row = post.querySelector("[data-composer]") && findXActionRow(post)?.row;
+    const below = row ? post.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom - 8 : 0;
+    veil.style.bottom = intercept.style.bottom = `${Math.max(0, Math.round(below))}px`;
+    label.style.top = row ? `${Math.min(Math.round(veil.offsetHeight / 2), 180) - 16}px` : "";
+  };
+  fit();
+  const resizeObserver = new ResizeObserver(() => {
+    if (veil.isConnected) fit();
+    else resizeObserver.disconnect();
+  });
+  resizeObserver.observe(post);
+}
+
 function blurContainer(container, meta = {}) {
   const logical = resolvePlotArmorContainer(container);
   const blurSurface = getPlotArmorBlurSurface(logical);
@@ -1832,6 +1877,7 @@ function blurContainer(container, meta = {}) {
 
   attachAtomicReveal(overlay, logical);
   blurSurface.appendChild(overlay);
+  if (isXHost()) keepXCoverOffReplyBox(logical);
 
   const textLength = extractContainerText(logical).length;
   debugLog("Blur applied", { tag: logical.tagName, className: logical.className, textLength });
@@ -1918,6 +1964,11 @@ function extractContainerText(container) {
   if (!isRedditHost()) {
     let text = collapseWhitespace(container.innerText);
     if (isXHost()) {
+      // What the user is typing under an opened post is not part of it.
+      const replyBox = collapseWhitespace(container.querySelector("[data-composer]")?.innerText);
+      // It comes after the post, which may use the same words.
+      const at = replyBox ? text.lastIndexOf(replyBox) : -1;
+      if (at >= 0) text = collapseWhitespace(`${text.slice(0, at)} ${text.slice(at + replyBox.length)}`);
       const extra = extractXAttributionText(container);
       if (extra) text = collapseWhitespace(`${text} ${extra}`);
       const quote = extractXQuotedTweetText(container);
