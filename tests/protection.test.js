@@ -56,6 +56,7 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
   for (const key of ["OPENAI_API_KEY", "TMDB_READ_ACCESS_TOKEN"]) if (!(key in local)) local[key] = "test";
   let writes = 0;
   let badge = "";
+  const tabBadges = new Map();
   let onStorageChanged = () => {};
   let onMessage;
   let startsOnUpdate = false;
@@ -131,7 +132,13 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
     URLSearchParams,
     AbortSignal,
     chrome: {
-      action: { setBadgeText: ({ text }) => (badge = text), setBadgeBackgroundColor() {} },
+      action: {
+        setBadgeText: async ({ text, tabId }) => {
+          if (tabId == null) badge = text;
+          else tabBadges.set(tabId, text);
+        },
+        setBadgeBackgroundColor() {},
+      },
       storage: { local: area(local, "local"), sync: area(sync, "sync"), session: area(session, "session"), onChanged: { addListener: (fn) => (onStorageChanged = fn) } },
       permissions: {
         contains: async () => Boolean(otherSites.allowed),
@@ -176,6 +183,7 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
     sync,
     graphWrites: () => writes,
     badge: () => badge,
+    tabBadges,
     session,
     accessLevels,
     startsOnUpdate: () => startsOnUpdate,
@@ -184,8 +192,8 @@ function loadBackground({ local = {}, sync = {}, openAi, seasons = 0, env = "", 
       onPermission[allowed ? "added" : "removed"]();
     },
     /** From one of the extension's own pages, unless `url` says it comes from a website. */
-    sendMessage: (message, url = `${EXTENSION_URL}popup.html`) =>
-      new Promise((resolve) => assert.equal(onMessage(message, { url }, resolve), true, "keeps the reply channel open")),
+    sendMessage: (message, url = `${EXTENSION_URL}popup.html`, tab) =>
+      new Promise((resolve) => assert.equal(onMessage(message, { url, tab }, resolve), true, "keeps the reply channel open")),
     changeLocal: (changes) => onStorageChanged(changes, "local"),
     skipHours: (hours) => (sandbox.skippedMs += hours * 3_600_000),
     changeSync: (changes) => onStorageChanged(changes, "sync"),
@@ -1546,6 +1554,10 @@ function loadPage(count, host = "news.example", sitesOff = [], { breakChannel = 
   let checks = 0;
   const onStorageChanged = [];
   const windowEvents = {};
+  const unreadableNotes = [];
+  const links = [];
+  let ask;
+  let answer;
   const sandbox = {
     console: quietConsole,
     Element: FakeElement,
@@ -1570,12 +1582,19 @@ function loadPage(count, host = "news.example", sitesOff = [], { breakChannel = 
       querySelector: () => null,
       querySelectorAll: (selector) => {
         const attribute = selector.match(/^\[([\w-]+)\]$/)?.[1];
+        if (selector === "a[href]") return links;
         return attribute ? posts.filter((post) => attribute in post.attributes) : [];
       },
     },
     chrome: {
       runtime: {
-        sendMessage: async ({ type }) => {
+        onMessage: { addListener: (listener) => (ask = (message) => listener(message, {}, (reply) => (answer = reply)) ?? answer) },
+        sendMessage: async (message) => {
+          const { type } = message;
+          if (type === "PAGE_UNREADABLE") {
+            unreadableNotes.push(message.isUnreadable);
+            return { ok: true };
+          }
           if (type !== "GET_SITES_OFF" && breakChannel) {
             checks += 1;
             throw new Error("The message channel closed before a response was received");
@@ -1592,7 +1611,7 @@ function loadPage(count, host = "news.example", sitesOff = [], { breakChannel = 
   };
   vm.createContext(sandbox);
   readManifest().content_scripts[0].js.forEach((file) => runFile(sandbox, file));
-  vm.runInContext(`globalThis.api = { enqueueEvaluation, visibleContainers, revealContainer, wasPlotArmorUserRevealed, isXHost, isYouTubeHost, isOff: () => observersStopped };`, sandbox);
+  vm.runInContext(`globalThis.api = { enqueueEvaluation, visibleContainers, revealContainer, wasPlotArmorUserRevealed, isXHost, isYouTubeHost, checkPageIsReadable, isOff: () => observersStopped };`, sandbox);
   posts.forEach((post) => {
     post.setAttribute("data-plot-armor-visible", "1");
     sandbox.api.visibleContainers.add(post);
@@ -1609,6 +1628,11 @@ function loadPage(count, host = "news.example", sitesOff = [], { breakChannel = 
       await wait(10);
     },
     longWaits,
+    unreadableNotes,
+    links,
+    document: sandbox.document,
+    location: sandbox.location,
+    askStatus: () => ask({ type: "GET_PAGE_STATUS" }),
     answerAll: async (answer = { ok: true, data: { isSpoiler: false } }) => {
       for (let quiet = 0; quiet < 3; ) {
         quiet = waiting.length ? 0 : quiet + 1;
@@ -1631,6 +1655,97 @@ test("sites are told apart by their full name", () => {
   assert.deepEqual(["x.com", "mobile.twitter.com", "netflix.com", "www.fedex.com"].map(isX), [true, true, false, false]);
   const isYouTube = (host) => loadPage(0, host).isYouTubeHost();
   assert.deepEqual(["www.youtube.com", "studio.youtube.com", "notyoutube.com"].map(isYouTube), [true, false, false]);
+});
+
+const openPage = async (host, address, links) => {
+  const page = loadPage(0, host);
+  // It does nothing until it knows that the site is on.
+  await wait(10);
+  Object.assign(page.location, { search: "", ...address });
+  page.links.push(...links);
+  return page;
+};
+/** `count` links to different posts, in the page itself or in a sidebar. */
+const postLinks = (count, toHref, isInSidebar = false) =>
+  Array.from({ length: count }, (_, i) => ({ getAttribute: () => toHref(i), closest: () => (isInSidebar ? {} : null) }));
+
+test("a page full of posts that cannot be found is reported, and cleared once they are", async () => {
+  const page = await openPage("x.com", { pathname: "/home" }, postLinks(6, (i) => `/someone/status/10${i}`));
+  page.checkPageIsReadable();
+  page.checkPageIsReadable();
+  assert.deepEqual(page.unreadableNotes, [], "posts may still be loading");
+  assert.equal(page.askStatus().isUnreadable, false);
+  page.checkPageIsReadable();
+  page.checkPageIsReadable();
+  assert.deepEqual(page.unreadableNotes, [true], "said once");
+  assert.equal(page.askStatus().isUnreadable, true);
+
+  const search = page.document.querySelectorAll;
+  page.document.querySelectorAll = (selector) => (selector.startsWith("[role") ? [new FakeElement()] : search(selector));
+  page.checkPageIsReadable();
+  assert.deepEqual(page.unreadableNotes, [true, false]);
+  assert.equal(page.askStatus().isUnreadable, false);
+});
+
+test("pages without posts of their own are not called unreadable", async () => {
+  const x = (i) => `/someone/status/10${i}`;
+  const reddit = (i) => `/r/show/comments/abc${i}/title/`;
+  const cases = [
+    ["x.com", "/home", "", postLinks(4, x)],
+    ["x.com", "/home", "", postLinks(9, () => "/someone/status/100")],
+    ["x.com", "/someone/media", "", postLinks(9, x)],
+    ["x.com", "/search", "?q=a&f=media", postLinks(9, x)],
+    ["www.reddit.com", "/r/show/", "", postLinks(9, reddit, true)],
+    ["www.reddit.com", "/r/show/wiki/index", "", postLinks(9, reddit)],
+    ["www.youtube.com", "/@channel", "", postLinks(9, (i) => `/watch?v=abc${i}`)],
+    ["news.example", "/home", "", postLinks(9, x)],
+  ];
+  for (const [host, pathname, search, links] of cases) {
+    const page = await openPage(host, { pathname, search }, links);
+    for (let i = 0; i < 4; i += 1) page.checkPageIsReadable();
+    assert.deepEqual(page.unreadableNotes, [], host + pathname + search);
+  }
+  for (const [host, pathname, toHref] of [
+    ["www.reddit.com", "/r/show/", reddit],
+    ["www.reddit.com", "/", reddit],
+    ["www.youtube.com", "/results", (i) => `/watch?v=abc${i}`],
+  ]) {
+    const page = await openPage(host, { pathname }, postLinks(9, toHref));
+    for (let i = 0; i < 3; i += 1) page.checkPageIsReadable();
+    assert.deepEqual(page.unreadableNotes, [true], host + pathname);
+  }
+});
+
+test("opening another page or turning the site off takes the unreadable warning away", async () => {
+  const page = await openPage("x.com", { pathname: "/home" }, postLinks(6, (i) => `/someone/status/10${i}`));
+  for (let i = 0; i < 3; i += 1) page.checkPageIsReadable();
+  page.location.href = "https://x.com/search?q=a";
+  page.checkPageIsReadable();
+  assert.deepEqual(page.unreadableNotes, [true, false], "the new page gets time to load");
+  page.checkPageIsReadable();
+  page.checkPageIsReadable();
+  assert.deepEqual(page.unreadableNotes, [true, false, true]);
+  page.changeStorage("sitesOff", "session", { newValue: ["x"] });
+  assert.equal(page.askStatus().isUnreadable, false);
+  assert.deepEqual(page.unreadableNotes, [true, false, true, false], "at once, not at the next check");
+});
+
+test("the unreadable warning comes back with the Back button", async () => {
+  const page = await openPage("x.com", { pathname: "/home" }, postLinks(6, (i) => `/someone/status/10${i}`));
+  for (let i = 0; i < 3; i += 1) page.checkPageIsReadable();
+  await page.comeBack([]);
+  for (let i = 0; i < 3; i += 1) page.checkPageIsReadable();
+  assert.deepEqual(page.unreadableNotes, [true, true]);
+});
+
+test("the unreadable warning is shown on that tab only", async () => {
+  const bg = loadBackground({});
+  const sender = ["https://x.com/home", { id: 7 }];
+  assert.equal((await bg.sendMessage({ type: "PAGE_UNREADABLE", isUnreadable: true }, ...sender)).ok, true);
+  assert.deepEqual([...bg.tabBadges], [[7, "!"]]);
+  assert.equal(bg.badge(), "");
+  await bg.sendMessage({ type: "PAGE_UNREADABLE", isUnreadable: false }, ...sender);
+  assert.deepEqual([...bg.tabBadges], [[7, null]]);
 });
 
 test("posts waiting in the queue are still checked after the list changes", async () => {

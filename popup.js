@@ -278,15 +278,20 @@ const PROTECTION_ISSUE_TEXT = {
   unreachable: "Can't reach OpenAI right now, so some spoilers may get through. Posts are rechecked automatically.",
 };
 const TITLE_SEARCH_ISSUE_TEXT = "Title search isn't working. Check your connection and TMDB token.";
+const UNREADABLE_PAGE_TEXT =
+  "Plot Armor can't find the posts on this page, so nothing here gets hidden. The site may have changed its layout.";
 let protectionIssue = "";
+let isPageUnreadable = false;
 let titleSearchFailed = false;
 
 function renderWarning() {
-  const text = [PROTECTION_ISSUE_TEXT[protectionIssue], titleSearchFailed && TITLE_SEARCH_ISSUE_TEXT]
+  const settingsIssue = [PROTECTION_ISSUE_TEXT[protectionIssue], titleSearchFailed && TITLE_SEARCH_ISSUE_TEXT]
     .filter(Boolean)
     .join(" ");
-  warningTextEl.textContent = text;
-  warningEl.hidden = !text;
+  warningTextEl.textContent = [isPageUnreadable && UNREADABLE_PAGE_TEXT, settingsIssue].filter(Boolean).join(" ");
+  warningEl.hidden = !warningTextEl.textContent;
+  // Nothing in settings helps against a changed layout.
+  document.getElementById("warningSettingsBtn").hidden = !settingsIssue;
 }
 
 ["openSettingsBtn", "warningSettingsBtn"].forEach((id) => {
@@ -329,6 +334,15 @@ async function showSiteNote() {
   document.getElementById("siteNote").hidden = isOn;
 }
 showSiteNote().catch((error) => console.error("Could not check this site", error));
+
+async function showPageStatus() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  // Fails on pages Plot Armor does not run on.
+  const status = tab && (await chrome.tabs.sendMessage(tab.id, { type: "GET_PAGE_STATUS" }).catch(() => null));
+  isPageUnreadable = Boolean(status?.isUnreadable);
+  renderWarning();
+}
+showPageStatus().catch((error) => console.error("Could not ask this page", error));
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "local" || !changes.protectionIssue) return;
