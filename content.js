@@ -2629,6 +2629,60 @@ function setupSpaNavigationListener() {
   window.addEventListener("hashchange", onUrlChange);
 }
 
+// --- Noticing that a site changed its layout, so no post is found and nothing gets hidden ---
+
+const BLIND_CHECK_MS = 5000;
+/** Checks in a row that must fail before saying so, because posts can take a while to load. */
+const BLIND_CHECKS_NEEDED = 3;
+const MIN_POST_LINKS = 5;
+let failedBlindChecks = 0;
+let blindCheckHref = "";
+let isPageUnreadable = false;
+
+/** Pages that show a list of posts, and what a link to a post looks like there. Addresses survive a redesign. */
+function getPostLinkPattern() {
+  const path = location.pathname;
+  if (isXHost()) {
+    // The Media and People tabs of a search have no normal posts.
+    const isPostSearch = path === "/search" && !/[?&]f=(media|image|video|user|list)\b/.test(location.search);
+    return path === "/home" || isPostSearch || /^\/[^/]+\/status\/\d+\/?$/.test(path) ? /\/status\/(\d+)/ : null;
+  }
+  if (isRedditHost()) {
+    const isFeed = /^\/(r\/[^/]+\/?)?((best|hot|new|top|rising)\/?)?$/.test(path);
+    return isFeed || /\/comments\//.test(path) ? /\/comments\/(\w+)/ : null;
+  }
+  if (isYouTubeHost()) return ["/", "/watch", "/results"].includes(path) ? /\/watch\?v=([\w-]+)/ : null;
+  return null;
+}
+
+/** True when the page links to several posts but not one is found. */
+function hasUnreadablePosts() {
+  const pattern = getPostLinkPattern();
+  if (!pattern) return false;
+  for (const post of document.querySelectorAll(getCandidateSelector())) {
+    if (extractContainerText(post).length >= 8) return false;
+  }
+  const ids = new Set();
+  for (const link of document.querySelectorAll("a[href]")) {
+    const id = link.getAttribute("href").match(pattern)?.[1];
+    // Sidebars list posts from elsewhere, also when the page itself has none.
+    if (id && !link.closest("aside, nav, [role='complementary'], [id*='sidebar' i], recent-posts")) ids.add(id);
+    if (ids.size >= MIN_POST_LINKS) return true;
+  }
+  return false;
+}
+
+function checkPageIsReadable() {
+  if (document.hidden && !observersStopped) return;
+  if (blindCheckHref !== location.href) failedBlindChecks = 0;
+  blindCheckHref = location.href;
+  failedBlindChecks = !observersStopped && hasUnreadablePosts() ? failedBlindChecks + 1 : 0;
+  const isUnreadable = failedBlindChecks >= BLIND_CHECKS_NEEDED;
+  if (isUnreadable === isPageUnreadable) return;
+  isPageUnreadable = isUnreadable;
+  void sendExtensionMessage({ type: "PAGE_UNREADABLE", isUnreadable }).catch(() => {});
+}
+
 // X often virtualizes the search column; scroll can mount new `article` nodes without
 // a mutation that bubbles the way we expect. Debounced rescan keeps the queue warm (TC#4).
 function setupXScrollRediscover() {
@@ -2678,6 +2732,7 @@ function bootPlotArmor() {
     setupSpaNavigationListener();
     setupXScrollRediscover();
     setupXResize();
+    setInterval(checkPageIsReadable, BLIND_CHECK_MS);
     debugLog("Semantic scanner initialized");
   };
 
@@ -2687,6 +2742,11 @@ function bootPlotArmor() {
     run();
   }
 }
+
+// The popup asks when it opens.
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === "GET_PAGE_STATUS") sendResponse({ isUnreadable: isPageUnreadable && !observersStopped });
+});
 
 const reportAskFailure = (error) => console.error("Plot Armor could not check whether this site is on", error);
 askWhichSitesAreOff().catch(reportAskFailure);

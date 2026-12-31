@@ -409,6 +409,14 @@ function showProtectionBadge(issue) {
   chrome.action.setBadgeText({ text: issue ? "!" : "" });
 }
 
+/** For one tab: it shows posts, but none could be found. Chrome clears this when the tab loads another page. */
+function showUnreadableBadge(tabId, isUnreadable) {
+  if (tabId == null) return;
+  chrome.action.setBadgeBackgroundColor({ color: "#ff5e7e" });
+  // Without a text, the tab goes back to the badge that all tabs share.
+  chrome.action.setBadgeText({ tabId, text: isUnreadable ? "!" : null });
+}
+
 /**
  * Call with the error when an OpenAI request fails, and without one when it answers.
  * `version` is the keyVersion the request started with: a result for an old key says nothing about the new one.
@@ -2086,7 +2094,15 @@ function buildReport(message) {
 }
 
 /** What the content script may ask for. Everything else is only for the popup and settings. */
-const PAGE_MESSAGE_TYPES = ["GET_SITES_OFF", "SEMANTIC_CHECK", "BLUR_APPLIED", "REPORT_FALSE_POSITIVE", "REPORT_MISSED_SPOILER", "DELETE_REPORTS"];
+const PAGE_MESSAGE_TYPES = [
+  "GET_SITES_OFF",
+  "SEMANTIC_CHECK",
+  "BLUR_APPLIED",
+  "PAGE_UNREADABLE",
+  "REPORT_FALSE_POSITIVE",
+  "REPORT_MISSED_SPOILER",
+  "DELETE_REPORTS",
+];
 
 function isOwnPage(sender) {
   return String(sender?.url || "").startsWith(chrome.runtime.getURL(""));
@@ -2127,6 +2143,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     if (type === "GET_METRICS") return getMetricsSummary();
     if (type === "RESET_METRICS") return resetMetrics();
+    if (type === "PAGE_UNREADABLE") return showUnreadableBadge(sender?.tab?.id, Boolean(message.isUnreadable));
     if (type === "BLUR_APPLIED") {
       debugLog(`${LOG_PREFIX} BLUR_APPLIED`, {
         href: message?.href,
