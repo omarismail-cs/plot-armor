@@ -275,7 +275,8 @@ function buildCandidateSelector() {
     ].join(", ");
   }
   if (isXHost()) {
-    return 'article[data-testid="tweet"], [data-testid="cellInnerDiv"] article';
+    // In a feed the whole card, on an opened post its article. Articles further in belong to a quoted post.
+    return '[role="article"][data-href], article:not([role="article"] *, article *)';
   }
   if (isYouTubeHost()) {
     return [
@@ -987,26 +988,45 @@ function appendRedditReportButtonFallback(container, reportBtn, onRedditComment,
   appendReportButtonAfterContent(container, reportBtn);
 }
 
-/** X's action row, and the first of the small icons at its right end. */
+/**
+ * X's action row, and the first of the small icons at its right end.
+ * Only the share button is labelled on every post: the first posts of a freshly loaded page lack the other labels.
+ */
 function findXActionRow(article) {
+  const share = Array.from(article.querySelectorAll('[data-engagement-action="share"]')).pop();
+  const { row, firstIcon } = share
+    ? { row: share.parentElement.parentElement, firstIcon: share.parentElement }
+    : findOldXActionRow(article);
+  if (!row) return null;
+  const isRtl = getComputedStyle(row).direction === "rtl";
+  return { row, firstIcon, isRtl, gap: firstIcon && findXWideGap(getXRowCells(row, firstIcon), isRtl) };
+}
+
+/** The cells of an action row, from `first` on. */
+function getXRowCells(row, first = null) {
+  const cells = Array.from(row.children).filter(
+    (cell) =>
+      !cell.classList.contains("plot-armor-report-btn") && cell.getClientRects().length && cell.querySelector("button, a, svg")
+  );
+  return first ? cells.slice(cells.indexOf(first)) : cells;
+}
+
+/** The layout X had until 31 December 2026, in case some people still get it. */
+function findOldXActionRow(article) {
   const counter =
     '[data-testid="reply"], [data-testid="retweet"], [data-testid="unretweet"], [data-testid="like"], [data-testid="unlike"], a[href*="/analytics"]';
   // The last one is this post's own row: a quoted post has none, and photos come before it.
   const row = Array.from(article.querySelectorAll('[role="group"]'))
     .filter((group) => group.querySelector('[data-testid="reply"]'))
     .pop();
-  if (!row) return null;
-  const cells = Array.from(row.children).filter(
-    (cell) =>
-      !cell.classList.contains("plot-armor-report-btn") && cell.getClientRects().length && cell.querySelector("button, a, svg")
-  );
+  if (!row) return {};
+  const cells = getXRowCells(row);
   let firstIcon = null;
   for (let i = cells.length - 1; i >= 0; i -= 1) {
     if (cells[i].matches(counter) || cells[i].querySelector(counter)) break;
     firstIcon = cells[i];
   }
-  const isRtl = getComputedStyle(row).direction === "rtl";
-  return { row, firstIcon, isRtl, gap: firstIcon && findXWideGap(cells.slice(cells.indexOf(firstIcon)), isRtl) };
+  return { row, firstIcon };
 }
 
 /** An opened post spreads its small icons out, which leaves a wide gap before the last one. In the feed there is none. */
@@ -1074,8 +1094,9 @@ function setupXResize() {
   if (!isXHost()) return;
   window.addEventListener("resize", () => {
     if (observersStopped) return;
-    document.querySelectorAll('article [role="group"] > .plot-armor-report-btn').forEach((button) => {
-      alignXButton(button.closest("article"), button);
+    document.querySelectorAll(".plot-armor-report-btn").forEach((button) => {
+      const post = button.closest(getCandidateSelector());
+      if (post) alignXButton(post, button);
     });
   });
 }
@@ -1752,6 +1773,7 @@ function blurContainer(container, meta = {}) {
   ensureContainerPosition(blurSurface);
 
   const redditCommentBodyOnly = blurSurface !== logical;
+  let coverHeight = 0;
 
   if (isXHost()) {
     // X tweets are flex containers; wrapping their children collapses the
@@ -1765,6 +1787,14 @@ function blurContainer(container, meta = {}) {
     intercept.className = "plot-armor-intercept";
     attachAtomicReveal(intercept, logical);
     logical.appendChild(intercept);
+
+    // An opened post also holds the reply box, which stays usable.
+    const row = logical.querySelector("[data-composer]") && findXActionRow(logical)?.row;
+    if (row) {
+      const below = logical.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom;
+      veil.style.bottom = intercept.style.bottom = `${Math.max(0, Math.round(below) - 8)}px`;
+      coverHeight = veil.offsetHeight;
+    }
   } else if (isYouTubeHost()) {
     blurSurface.classList.add("plot-armor-in-place");
     const intercept = document.createElement("div");
@@ -1812,6 +1842,7 @@ function blurContainer(container, meta = {}) {
   const overlay = document.createElement("button");
   overlay.type = "button";
   overlay.className = OVERLAY_CLASS;
+  if (coverHeight) overlay.style.top = `${Math.min(Math.round(coverHeight / 2), 180) - 16}px`;
   const label = meta.matchedShow ? `${meta.matchedShow} spoiler` : "Possible spoiler";
   overlay.setAttribute("aria-label", `${label}. Show it`);
 
@@ -1918,6 +1949,9 @@ function extractContainerText(container) {
   if (!isRedditHost()) {
     let text = collapseWhitespace(container.innerText);
     if (isXHost()) {
+      // What the user is typing under an opened post is not part of it.
+      const replyBox = collapseWhitespace(container.querySelector("[data-composer]")?.innerText);
+      if (replyBox) text = collapseWhitespace(text.replace(replyBox, () => " "));
       const extra = extractXAttributionText(container);
       if (extra) text = collapseWhitespace(`${text} ${extra}`);
       const quote = extractXQuotedTweetText(container);
